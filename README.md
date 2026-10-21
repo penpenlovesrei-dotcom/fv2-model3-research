@@ -1717,6 +1717,57 @@ le compte, les adresses de nœuds, puis un enregistrement de liste —, des
 entrées dans les tables A et B pour la géométrie, et le décor devient un décor
 comme les autres.
 
+### Qui écrit le mot 0x800500 : personne en particulier, et tout le monde
+
+La question était mal posée, et la réponse corrige ce qu'on avait supposé plus
+haut. **Rien n'écrit ce mot en particulier** : le culling haut est reconstruit
+en entier à chaque image, depuis un miroir en RAM.
+
+**Deux chemins seulement atteignent `0x8E000000`.** Un balayage de tout le
+programme ne trouve qu'un `oris` sur `0x8e00`, celui de l'interpréteur de liste
+en `0x033020`. Le second chemin est caché dans une astuce.
+
+`0x0053C0` prend **deux** arguments, pas trois : son premier acte est
+`mr r5, r4`, qui écrase r5.
+
+    0x0053C0(compte, index)
+        destination = 0x8C000000 | (index << 2)
+        source      = [0x580F9C] + ((index & ~0x800000) << 2)
+
+Le `rlwinm r4, r4, 0, 9, 7` efface le **bit 23** de l'index, mais pour la source
+seulement. Or `0x800000 << 2` vaut `0x2000000`, et `0x8C000000 | 0x2000000`
+vaut `0x8E000000` : **le bit 23 de l'index fait basculer la destination du
+culling bas vers le haut**, sans que `0x8E` apparaisse nulle part dans le code.
+La fonction empile un descripteur de DMA chaîné de trois mots — longueur,
+source, destination — dans une liste tenue par un curseur en `0x581074`, que
+`0x00541C` referme par `0x98080000`.
+
+**Le miroir.** `[0x580F9C]` est la base, en RAM, d'une copie de la RAM de
+culling. Le curseur de fin, `0x580FA4`, est initialisé à **`0x800000`** en
+`0x004F70` — c'est-à-dire « culling haut, mot 0 » — et avancé par les
+constructeurs de la zone `0x006300`-`0x007000`, vingt-six fonctions qui lisent
+la base pour y écrire. Puis, en `0x005080` :
+
+    r4 = 0x800000
+    r3 = [0x580FA4] - 0x800000        le nombre de mots ecrits cette image
+    bl 0x0053C0
+
+soit : recopier le miroir, du mot 0 jusqu'au curseur, vers le culling haut à
+partir du mot 0. **Le viewport, la table de LOD, la table de matrices et la
+liste de nœuds sont réécrits ensemble, chaque image.**
+
+**La disposition d'exécution n'est pas celle du démarrage.** En `0x006310`, les
+pointeurs du viewport sont rapiécés à `curseur + 0x30` et `curseur + 0x3A` : à
+l'exécution les nœuds suivent immédiatement le viewport, alors que la liste
+statique du démarrage les posait aux mots `0x100`, `0x500` et `0x2000`. Cette
+liste-là n'est donc qu'un **état initial**, pas la disposition réelle.
+
+**Ce que ça veut dire.** Le décor n'est pas choisi par un mot qu'on pourrait
+réécrire : il est choisi par ce que le constructeur d'images met dans le
+miroir. C'est là, dans `0x006300`-`0x007000`, qu'il faudra entrer pour qu'un
+décor nouveau soit atteint — ou bien, plus simplement, ajouter nos modèles aux
+tables et laisser le constructeur les référencer comme les autres.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
