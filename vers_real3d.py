@@ -165,7 +165,28 @@ def table_lod():
     return [0.05, 1000.0, 0.025, 1000.0, 0.015, 10000.0, 0.0, 100000.0]
 
 
-def viewport(premier_noeud, base_mat, base_lod, largeur=495.75, hauteur=384.0):
+def ambiant_du_decor(b, parts):
+    """L'ambiante, prise dans la donnee et non inventee.
+
+    Chaque partie Dreamcast porte en +0x28 un bloc de neuf flottants dont les
+    trois derniers sont une couleur d'ambiante. Sur le decor d'entrainement :
+    0,300 pour 40 des 80 parties, 1,000 pour 34, et 1,5/1,6/1,63 pour six.
+
+    Le Model 3 n'a qu'UNE ambiante par viewport, alors on prend la dominante.
+    Ca compte : le rendu calcule `min(1, soleil * max(0, N.L) + ambiante)`, donc
+    une ambiante de 1 sature le terme et supprime tout ombrage -- c'est ce qui
+    rendait le sol blanc au lieu de gris.
+    """
+    from collections import Counter
+    c = Counter()
+    for en, _rub, _som in parts:
+        f = struct.unpack_from("<9f", b, en["offset"] + 0x28)
+        c[round(f[6], 3)] += 1
+    return c.most_common(1)[0][0] if c else 0.3
+
+
+def viewport(premier_noeud, base_mat, base_lod, ambiante=0.3,
+             largeur=495.75, hauteur=384.0):
     """Les 0x28 mots d'un viewport, copies de celui que le jeu pose en
     0x800000 -- frustum symetrique a 45 degres (0,382683 = sin 22,5), plein
     ecran, lumiere en face, pas de brouillard.
@@ -192,8 +213,9 @@ def viewport(premier_noeud, base_mat, base_lod, largeur=495.75, hauteur=384.0):
     v[0x1A] = 0                          # coin haut gauche
     v[0x1D] = v[0x1E] = 0x00100640
     v[0x1F], v[0x21] = _f(0.125), _f(8.0)
-    v[0x24] = 0x0000FF00                 # ambiant 1,0
-    v[0x25] = 0x00FF0000                 # ambiant de brouillard 1,0
+    amb = max(0, min(255, int(round(ambiante * 255.0))))
+    v[0x24] = amb << 8                   # ambiante, bits 8-15
+    v[0x25] = 0                          # pas de brouillard
     return v
 
 
@@ -490,7 +512,7 @@ def convertit(nom, indice_mdl, anneau=False):
 
     bilan = {"triangles": len(triangles), "partages": partages,
              "mots": len(mots), "octets": len(mots) * 4,
-             "groupes": len(listes)}
+             "groupes": len(listes), "ambiante": ambiant_du_decor(b, parts)}
     return mots, listes, places, sheet, bilan, triangles
 
 
@@ -536,7 +558,7 @@ def _s24(mot):
     return v - (1 << 24) if v & (1 << 23) else v
 
 
-def scene(listes, base_poly, base_cull, base_hi):
+def scene(listes, base_poly, base_cull, base_hi, ambiante=0.3):
     """Assemble la scene entiere : viewport, matrices, LOD, racine, chaine.
 
     Deux memoires, deux bases. Les modeles vont en RAM de POLYGONES, les
@@ -561,7 +583,8 @@ def scene(listes, base_poly, base_cull, base_hi):
     adr_mat = base_hi + 0x28
     adr_lod = adr_mat + len(mat)
     hi = {}
-    for i, m in enumerate(viewport(base_cull, 0x800000 + adr_mat, 0x800000 + adr_lod)):
+    for i, m in enumerate(viewport(base_cull, 0x800000 + adr_mat,
+                                   0x800000 + adr_lod, ambiante)):
         hi[adr_vp + i] = m
     for i, x in enumerate(mat):
         hi[adr_mat + i] = _f(x)
@@ -644,7 +667,8 @@ def main(args):
     # espaces distincts : culling() et model() lisent le meme nombre dans deux
     # memoires differentes.
     base_hi = 0x8000          # au-dessus du mot 0x4DF0 ou s'arrete le jeu
-    noeuds, hi, adr = scene(listes, base_poly, base_cull, base_hi)
+    ambiante = bilan["ambiante"]
+    noeuds, hi, adr = scene(listes, base_poly, base_cull, base_hi, ambiante)
 
     dossier = ICI / "real3d" / nom
     dossier.mkdir(parents=True, exist_ok=True)

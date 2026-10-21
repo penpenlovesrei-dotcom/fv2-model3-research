@@ -30,3 +30,5 @@ geometrie_dc/
 ghidra/*.txt
 export_decor/
 real3d/
+rom_patchee/
+fv2_banked_patche.bin
