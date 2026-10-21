@@ -997,6 +997,39 @@ structure de groupe au-dessus qu'on n'a pas établie. Le balayage par motif
 reste sûr — les 15 559 parties qu'il trouve pavent toutes leur zone à l'octet
 près, ce qu'un faux positif ne ferait pas.
 
+
+### Le comportement du decor : ce qui est donnee, ce qui est code
+
+Avant de convertir le decor d'entrainement vers le Model 3, il faut savoir ce
+qu'il y a a reprendre. Mesure faite des deux cotes.
+
+**Le bloc de `+0x20` n'est pas une collision propre a chaque decor.** Sur les
+27 scenes de la Dreamcast, celui de `TEST` est identique a 502 octets sur 504 a
+celui que partagent `GREAT_BM`, `FURNACE`, `CAPSULE`, `DAM`, `TOWER`,
+`BUILDING`, les six `FINISH`, les sept `ADV_*` et `SELECT`. Seuls six decors en
+ont un sur mesure : `WESTERN`, `AC_CARRIER`, `ROOM_00`, `STORE`, `HANGAR`,
+`MUSEUM` (27 a 68 % d'identite). `TEST` prend donc le bloc **par defaut**.
+
+Cote arcade, meme repartition — et le bloc de `TEST` y est le defaut dont une
+section a ete ecrasee par une rampe de remplissage `0,01 ; 0,02 ; … 0,24`
+(416 octets sur 504 identiques au defaut). Il n'y a donc **rien a extraire de
+la Dreamcast** : l'arcade porte deja ce bloc, en vingt et un exemplaires.
+
+Ce que le bloc EST reste non prouve : une famille de triplets de plans
+normalises (±0,05, ±1,083, ±0,05). Cage ou collision, ca se tranchera par la
+mesure en jeu, pas par la lecture.
+
+**Les animations sont du code, pas de la donnee.** Chaque decor porte en
+`+0x14` une fonction de mise a jour. Celle de `TEST` est `0x8C048878`, et c'est
+la plus lourde des dix-sept : elle sauve `r8`-`r14` **et** `fr12`-`fr15`, lit un
+compteur, teste un bit, appelle une fonction qui rend un flottant, et compare a
+une table de flottants. C'est la que vivent la destruction des lasers et la
+montee du ring.
+
+**Et l'arcade a le meme crochet** : seize fonctions de decor au meme champ,
+avec le creneau de `TEST` a zero. Il y a donc une place prete a recevoir une
+fonction PowerPC — mais c'est une reimplementation, pas une extraction.
+
 ---
 
 ## Les outils
