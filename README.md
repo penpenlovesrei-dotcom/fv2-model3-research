@@ -1496,6 +1496,73 @@ treize. A mesurer avant de s'en rejouir.
 
 ---
 
+## La routine qui recopie un modèle vers le Real3D
+
+Cherchée parce que les octets écrits dans la ROM n'étaient encore allés nulle
+part. Elle existe, et le jeu a déjà tout le mécanisme.
+
+**Où est le code.** Le programme de Fighting Vipers 2 n'est pas dans le CROM
+sous forme exécutable : c'est **un gzip** posé à l'offset 0 des ROM programme,
+que l'amorce décompresse **en RAM à l'adresse 0** (897 285 octets compressés
+pour 2 701 982). Tout ce qui suit se lit donc à ces adresses-là, en PowerPC
+gros-boutiste — 2 314 `blr` et 1 471 `mflr r0` le confirment, contre zéro dans
+l'autre sens.
+
+**Comment un bloc atteint le Real3D.** Vu du PowerPC, `0x8Cxxxxxx` est la RAM
+de culling basse, `0x8Exxxxxx` la haute, `0x98xxxxxx` la RAM de polygones, et
+`0xC2000000` le port DMA du Real3D (source, destination, puis longueur en mots,
+qui déclenche la copie).
+
+    0x008FB0  f(dest, source, n mots)   l'aiguillage : si le Real3D a été
+                                        trouvé sur le bus PCI (drapeau en
+                                        0x580E88 bit 7) il saute au DMA du
+                                        Real3D en 0x009A38, sinon à celui du
+                                        pont hôte en 0x007110 (0xC1000000)
+    0x008FC8  la même, variante qui attend la fin
+    0x008FE0  l'attente : tourne sur 0x581320, efface le bit d'occupation
+              en 0x581321, et accumule le temps passé dans 0x580E60
+
+**Deux clients au-dessus.**
+
+`0x032F60(liste, région)` est un **interpréteur de liste**. Il marche sur des
+enregistrements `(destination, longueur en mots, puis les mots)`, terminés par
+`-1`, et choisit la région selon la destination. Son second argument filtre :
+0 ne charge que la RAM basse, 1 que la haute. Deux enveloppes l'appellent,
+`0x033088` et `0x0330AC`. Les blocs passent par `0x032E68`, qui les découpe en
+tranches de 0x10000 mots via un tampon de transit en **`0x798000`**.
+
+`0x056814(indice de modèle)` est le **chargeur d'un modèle**, et c'est celui
+qui répond à la question. Il lit deux tables dans le CROM :
+
+| table | adresse | pas | contenu |
+|---|---|---|---|
+| A | `0xFFDCB000` | 8 | `+0` longueur en mots, `+4` adresse dans le **CROM banké** |
+| B | `0xFFDFA000` | 4 | l'offset des nœuds de culling du modèle |
+
+515 entrées non nulles. **La preuve que la table A est bien `(longueur,
+adresse)` : sur les 313 couples d'indices consécutifs, `adresse + longueur × 4`
+vaut l'adresse suivante 313 fois sur 313 — 100 %.** Les modèles sont donc posés
+bout à bout, de `0xFF002000` à `0xFF3070C0`, soit 3,02 Mio, et chacun fait de
+0x4C à 0x16DC mots. Les écarts de la table B sont tous des multiples de 40
+octets, soit **dix mots — la taille d'un nœud de culling** à `node_shift = 2`,
+exactement celle que notre conversion émet.
+
+Le chargeur assemble les nœuds dans le tampon de transit en les **relocalisant**
+par un curseur de RAM de polygones tenu en `0x580D44`, envoie `n × 10` mots de
+nœuds vers `0x8C000000 | (offset × 4)`, puis les polygones vers
+`0x98000000 | (curseur × 4)` par `0x056A98`, qui découpe en tranches de 0x8000
+mots. Au-dessus, une boucle lit une liste d'indices de modèle sur 16 bits,
+terminée par une valeur négative.
+
+**Ce que ça change pour le portage.** Le jeu ne charge pas des *scènes* mais
+des *modèles*, un par un, en relocalisant leurs nœuds. Notre bloc est
+aujourd'hui une scène entière (viewport, nœuds, polygones) à adresses figées :
+pour que le jeu aille le chercher tout seul, il faut l'émettre **au format de
+la table A** — un modèle par groupe, longueur et adresse dans le CROM banké,
+nœuds dans la table B — et non comme un bloc unique. La place est là : les
+modèles d'origine s'arrêtent à `0xFF3070C0` et notre bloc est écrit en
+`0xFF498000`.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
