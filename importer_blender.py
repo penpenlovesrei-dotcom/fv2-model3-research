@@ -64,11 +64,12 @@ def pose_adressage(mat):
     n = noeud_image(mat)
     if n is None:
         return None
-    if mat.name.endswith("_mir") or "_mir." in mat.name:
-        n.extension = "MIRROR"
-        return "MIRROR"
+    # Le miroir est desormais CUIT dans les UV par export_decor.py, qui
+    # decoupe les triangles sur les limites de tuile : toutes les coordonnees
+    # ecrites tiennent dans [0,1]. Le reglage d'extension ne change donc plus
+    # rien, et on pose EXTEND pour que rien ne deborde si Blender arrondit.
     n.extension = "EXTEND"
-    return "EXTEND"
+    return "EXTEND (miroir deja cuit dans les UV)"
 
 
 def pose_transparence(mat):

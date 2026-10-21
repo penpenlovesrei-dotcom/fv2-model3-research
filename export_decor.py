@@ -77,6 +77,75 @@ def mode_adressage(tsp):
     return "mir" if (tsp >> 17) & 3 else "cla"
 
 
+def _miroir(t):
+    """Replie une coordonnee quelconque dans [0,1] par repetition en miroir."""
+    t = t - 2.0 * math.floor(t / 2.0)      # dans [0,2)
+    return 2.0 - t if t > 1.0 else t
+
+
+def _coupe(poly, axe, ligne):
+    """Coupe un polygone UV en deux le long de u=ligne ou v=ligne.
+
+    Sutherland-Hodgman, applique deux fois : une fois pour garder ce qui est
+    avant la ligne, une fois pour ce qui est apres. Position et coordonnees de
+    texture sont interpolees ensemble, donc la decoupe ne deforme rien.
+    """
+    def cote(s):
+        return s[3 + axe] - ligne
+
+    def garde(signe):
+        out = []
+        n = len(poly)
+        for i in range(n):
+            a, c = poly[i], poly[(i + 1) % n]
+            da, dc = cote(a) * signe, cote(c) * signe
+            if da >= -1e-9:
+                out.append(a)
+            if (da > 1e-9) != (dc > 1e-9) and abs(dc - da) > 1e-12:
+                f = da / (da - dc)
+                out.append(tuple(a[k] + (c[k] - a[k]) * f for k in range(5)))
+        return out if len(out) >= 3 else []
+
+    return garde(-1.0), garde(1.0)
+
+
+def plie_sur_les_tuiles(tri, miroir):
+    """Rend des triangles dont les UV tiennent dans [0,1].
+
+    Pour un materiau en MIROIR, un triangle qui enjambe une limite de tuile ne
+    peut pas voir ses UV repliees telles quelles -- ca le deformerait. On le
+    DECOUPE donc sur les lignes entieres de u et de v, puis on replie chaque
+    morceau, qui tient alors dans une seule tuile. Mesure sur le decor
+    d'entrainement : 49,9 % des triangles concernes enjambent une limite.
+
+    Pour un materiau en bords tenus, il n'y a rien a decouper : on ecrete.
+    """
+    if not miroir:
+        return [tuple(s[:3] + (min(1.0, max(0.0, s[3])), min(1.0, max(0.0, s[4])))
+                      for s in tri)]
+    morceaux = [list(tri)]
+    for axe in (0, 1):
+        suivant = []
+        for poly in morceaux:
+            vals = [s[3 + axe] for s in poly]
+            lo, hi = math.floor(min(vals)), math.ceil(max(vals))
+            bouts = [poly]
+            for ligne in range(lo + 1, hi):
+                encore = []
+                for p in bouts:
+                    a, c = _coupe(p, axe, float(ligne))
+                    encore += [x for x in (a, c) if x]
+                bouts = encore
+            suivant += bouts
+        morceaux = suivant
+    out = []
+    for poly in morceaux:
+        plie = [s[:3] + (_miroir(s[3]), _miroir(s[4])) for s in poly]
+        for i in range(1, len(plie) - 1):
+            out.append((plie[0], plie[i], plie[i + 1]))
+    return out
+
+
 def boite(b, offset):
     cx, cy, cz, r = struct.unpack_from("<4f", b, offset + 0x10)
     return cx, cy, cz, r
@@ -159,26 +228,43 @@ def ecris(dossier, nom, indice_mdl, avec_textures=True, anneau=False):
     index = {}
     faces = {}
     jetees = 0
+    # un OBJET par GROUPE : c'est le niveau au-dessus de la partie, etabli par
+    # la mesure des ecarts (voir rubans_dc.groupes). Blender les importe alors
+    # comme des objets nommes, qu'on peut isoler et cacher un par un.
+    grs = R.groupes(b, parts)
+    appartenance = {}
+    for ig, g in enumerate(grs):
+        for en, _, _ in g["parties"]:
+            appartenance[en["offset"]] = ig
     for num, (en, rub, som) in enumerate(parts):
         mobile = en["index_texture"] in TEX_EMETTEUR + TEX_FAISCEAU
         if anneau and not garde(b, en, hauteurs):
             jetees += 1
             continue
-        mat = "tex%02d_%s" % (en["index_texture"], mode_adressage(en["tsp"]))
+        mode = mode_adressage(en["tsp"])
+        mat = "tex%02d_%s" % (en["index_texture"], mode)
+        miroir = mode == "mir"
         for quart in (quarts if (anneau and mobile) else (0,)):
             for code, suite in rub:
                 for tri in R.triangles(suite):
-                    coins = []
+                    brut = []
                     for off in tri:
-                        cle = (num, quart, off)
-                        if cle not in index:
-                            x, y, z, u, v = som[off]
-                            rx, rz = tourne(x, z, quart)
-                            lignes_v.append("v %.6f %.6f %.6f" % (rx, y, rz))
-                            lignes_vt.append("vt %.6f %.6f" % (u, 1.0 - v))
-                            index[cle] = len(lignes_v)
-                        coins.append(index[cle])
-                    faces.setdefault(mat, []).append(coins)
+                        x, y, z, u, v = som[off]
+                        rx, rz = tourne(x, z, quart)
+                        brut.append((rx, y, rz, u, v))
+                    for morceau in plie_sur_les_tuiles(brut, miroir):
+                        coins = []
+                        for x, y, z, u, v in morceau:
+                            cle = (round(x, 5), round(y, 5), round(z, 5),
+                                   round(u, 5), round(v, 5))
+                            if cle not in index:
+                                lignes_v.append("v %.6f %.6f %.6f" % (x, y, z))
+                                lignes_vt.append("vt %.6f %.6f" % (u, 1.0 - v))
+                                index[cle] = len(lignes_v)
+                            coins.append(index[cle])
+                        if len(set(coins)) == 3:
+                            cle_f = (appartenance.get(en["offset"], 0), quart, mat)
+                            faces.setdefault(cle_f, []).append(coins)
 
     chemin = dossier / ("%s.obj" % nom)
     mtl = "%s.mtl" % nom
@@ -192,10 +278,15 @@ def ecris(dossier, nom, indice_mdl, avec_textures=True, anneau=False):
         f.write(NL.join(lignes_v) + NL)
         f.write(NL.join(lignes_vt) + NL)
         nf = 0
-        for mat in sorted(faces):
+        courant = None
+        for cle in sorted(faces):
+            ig, quart, mat = cle
+            etiquette = "%s_grp%02d" % (nom, ig) + ("_q%d" % quart if quart else "")
+            if etiquette != courant:
+                f.write("g %s%s" % (etiquette, NL))
+                courant = etiquette
             f.write("usemtl %s%s" % (mat, NL))
-            f.write("g %s_%s%s" % (nom, mat, NL))
-            for coins in faces[mat]:
+            for coins in faces[cle]:
                 f.write("f " + " ".join("%d/%d" % (i, i) for i in coins) + NL)
                 nf += 1
 
@@ -204,7 +295,7 @@ def ecris(dossier, nom, indice_mdl, avec_textures=True, anneau=False):
         f.write("#   _mir  repetition en MIROIR (bits Flip UV du PowerVR2)%s" % NL)
         f.write("#   _cla  bords tenus (Clamp UV)%s" % NL)
         f.write("# importer_blender.py le pose sur le noeud d'image.%s%s" % (NL, NL))
-        for mat in sorted(faces):
+        for mat in sorted({m for _, _, m in faces}):
             idx = int(mat[3:5])
             f.write("newmtl %s%s" % (mat, NL))
             f.write("Kd 1 1 1%s" % NL)

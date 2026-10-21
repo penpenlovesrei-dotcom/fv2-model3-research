@@ -897,6 +897,49 @@ sortent avec **toutes leurs parties pavées exactement**.
 | MUSEUM | 55 | 338 | 4 814 | 3 407 |
 
 
+
+### La structure de groupe, au-dessus de la partie
+
+Les parties d'un meme objet sont **contigues** : la zone de rubans de l'une
+finit exactement ou commence l'en-tete de la suivante. Un ecart marque donc une
+frontiere, et il n'y a aucune table d'offsets a chercher. Juste avant la
+premiere partie d'un groupe, **24 octets** :
+
+| champ | contenu |
+|---|---|
+| `+0x00` u32 | `1`, toujours |
+| `+0x04` u32 | genre : `1`, `3` ou `5` |
+| `+0x08` 3f | centre de la sphere englobante du **groupe** |
+| `+0x14` f | son rayon |
+
+et, sauf pour le premier groupe, **8 octets de lien** avant ce bloc :
+`-0x08` vaut 0, `-0x04` porte `N`.
+
+**Verification sur les 77 entrees utiles : 6 388 groupes, et les 24 octets qui
+precedent chacun ont cette forme sans exception** — mot0 vaut 1 partout, le
+genre ne prend que 1 (3 645 fois), 3 (2 734) ou 5 (9). La sphere du noeud
+contient bien celles de ses parties.
+
+`N` vaut zero pour le premier d'une **fratrie** et se repete ensuite. Sur le
+decor d'entrainement : 202 pour les quatre emetteurs superposes du coin, 8 pour
+les quatre faisceaux, et zero partout ailleurs. C'est la marque d'instances
+repetees d'un meme objet.
+
+Le decor d'entrainement se decoupe ainsi en **seize groupes** : quatre
+assemblages emetteur + long faisceau, quatre emetteurs superposes au coin
+(-6, -6), le sol, cinq parties sous le sol, une surface plate, quatre
+faisceaux le long d'une arete, et le cylindre lointain.
+
+**Ce que le groupe ne dit toujours pas : lesquels sont dessines.** Les quatre
+assemblages places a des angles irreguliers portent le meme genre et la meme
+forme de noeud que celui du coin, et `N` ne les separe pas non plus — le
+premier emetteur du coin porte `N = 0` comme eux. La selection se fait encore
+plus haut, ou a l'execution.
+
+L'export s'en sert pour ce qu'elle donne vraiment : **un objet nomme par
+groupe** dans l'OBJ, donc des emetteurs qu'on peut isoler et cacher un par un
+dans Blender.
+
 ### Le mode d'adressage de texture, et ce qui ne se lit pas
 
 Le mot TSP de chaque partie porte les bits **Flip UV** en 18-17 et **Clamp UV**
@@ -912,10 +955,13 @@ met `u` en répétition **miroir**. La texture 3 est employée dans les deux mod
 — 8 parties en `clamp`, 16 en `mir` — et c'est ce qui fait qu'une tuile sur
 deux paraît à l'envers quand on ignore le bit.
 
-On ne peut pas cuire le miroir dans les coordonnées : **49,9 %** des triangles
-concernés sont à cheval sur une tuile, et les replier les déformerait. Le mode
-voyage donc dans le nom du matériau (`_mir` / `_cla`), et `importer_blender.py`
-le pose sur le nœud d'image de Blender.
+Replier les coordonnees telles quelles deformerait les **49,9 %** de triangles
+qui enjambent une limite de tuile. L'export les **decoupe** donc sur les lignes
+entieres de `u` et de `v`, puis replie chaque morceau, qui tient alors dans une
+seule tuile. Toutes les coordonnees ecrites sont dans `[0,1]` : le miroir est
+cuit dans la geometrie, et l'OBJ est juste sans aucun reglage dans Blender.
+C'est ce qui compte, parce qu'un mode d'adressage pose a la main se perd au
+premier reimport.
 
 ### Ce que l'entrée MDL ne dit pas : l'instanciation
 

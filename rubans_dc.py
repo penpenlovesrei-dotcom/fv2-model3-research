@@ -163,6 +163,57 @@ def triangles(suite):
     return out
 
 
+def groupes(b, parts):
+    """Decoupe les parties en GROUPES, l'objet au-dessus de la partie.
+
+    Etabli le 2026-10-21 par la mesure des ecarts. Les parties d'un meme objet
+    sont CONTIGUES -- la zone de l'une finit ou commence l'en-tete de la
+    suivante -- et un ecart marque une frontiere. Juste avant la premiere
+    partie d'un groupe, 24 octets :
+
+        +0x00 u32   1          (toujours)
+        +0x04 u32   genre      1, 3 ou 5
+        +0x08 3f    centre de la sphere englobante du GROUPE
+        +0x14 f     son rayon
+
+    et, sauf pour le premier groupe, 8 octets de lien avant ce bloc :
+
+        -0x08 u32   0
+        -0x04 u32   N          0, ou l'identifiant d'une chaine de FRATRIE
+
+    Verifie sur les 77 entrees utiles : 6 388 groupes, et les 24 octets qui
+    precedent chacun ont cette forme sans exception (mot0 = 1 partout, genre
+    dans {1, 3, 5}). La sphere du noeud contient celles de ses parties.
+
+    N vaut zero pour le premier d'une fratrie et se repete ensuite : sur le
+    decor d'entrainement, 202 pour les quatre emetteurs superposes du coin,
+    8 pour les quatre faisceaux. C'est donc la marque d'instances repetees.
+
+    CE QUE LE GROUPE NE DIT PAS : lesquels sont dessines. Les quatre
+    assemblages d'emetteurs places a des angles irreguliers portent le meme
+    genre et la meme forme de noeud que celui du coin. La selection se fait
+    encore plus haut, ou a l'execution.
+    """
+    out = []
+    cur = []
+    for k, (en, rub, som) in enumerate(parts):
+        cur.append((en, rub, som))
+        suivant = parts[k + 1][0]["offset"] if k + 1 < len(parts) else None
+        if suivant is None or suivant != en["fin"]:
+            p = cur[0][0]["offset"]
+            noeud = None
+            if p >= 0x18:
+                a, genre = struct.unpack_from("<2I", b, p - 0x18)
+                cx, cy, cz, r = struct.unpack_from("<4f", b, p - 0x10)
+                lien = struct.unpack_from("<I", b, p - 0x1C)[0] if p >= 0x1C else 0
+                if a == 1:
+                    noeud = {"genre": genre, "centre": (cx, cy, cz),
+                             "rayon": r, "fratrie": lien}
+            out.append({"noeud": noeud, "parties": cur})
+            cur = []
+    return out
+
+
 def entree(indice):
     """Rend (octets, [(en-tete, rubans, sommets)]) pour une entree MDL."""
     mdl, me = T.afs("MDL_DAT.AFS")
