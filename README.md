@@ -896,6 +896,48 @@ sortent avec **toutes leurs parties pavées exactement**.
 | BUILDING | 19 | 354 | 6 355 | 3 468 |
 | MUSEUM | 55 | 338 | 4 814 | 3 407 |
 
+
+### Le mode d'adressage de texture, et ce qui ne se lit pas
+
+Le mot TSP de chaque partie porte les bits **Flip UV** en 18-17 et **Clamp UV**
+en 16-15. Sur le décor d'entraînement, la mesure est franche :
+
+| bits | parties | plage de `u` |
+|---|---|---|
+| `flip=2`, `clamp=1` | 33 | 0 → **2,001**, et 0 → 9,95 pour les faisceaux |
+| `flip=0`, `clamp=3` | 46 | 0 → 1,000 |
+
+Ce ne sont donc pas des sens de pose mais des **modes d'adressage** : le bit 18
+met `u` en répétition **miroir**. La texture 3 est employée dans les deux modes
+— 8 parties en `clamp`, 16 en `mir` — et c'est ce qui fait qu'une tuile sur
+deux paraît à l'envers quand on ignore le bit.
+
+On ne peut pas cuire le miroir dans les coordonnées : **49,9 %** des triangles
+concernés sont à cheval sur une tuile, et les replier les déformerait. Le mode
+voyage donc dans le nom du matériau (`_mir` / `_cla`), et `importer_blender.py`
+le pose sur le nœud d'image de Blender.
+
+### Ce que l'entrée MDL ne dit pas : l'instanciation
+
+Le décor d'entraînement contient **cinq** assemblages d'émetteurs : quatre
+superposés à un seul coin, en (−6, −6), aux hauteurs 0,36 / 1,24 / 2,12 / 3,00
+— et quatre autres à des angles irréguliers (15°, 141°, 220°, 225°), dont un au
+centre du ring. Les en-têtes de partie de ces cinq assemblages sont
+**identiques au cadre englobant près** : rien dans la partie ne dit lesquels
+sont dessinés. La sélection se fait au-dessus, dans la structure de groupe
+qu'on n'a pas établie.
+
+Même chose pour les faisceaux : huit parties de texture 1 longent une arête du
+carré sur 11,93 unités, huit autres filent jusqu'à `x = 1024`.
+
+L'option `--anneau` d'`export_decor.py` reproduit ce que le jeu montre — on
+garde le seul assemblage extérieur et on le réplique par rotations de 90° — et
+c'est un **choix de modélisation, pas une lecture**. Le critère n'est pas codé
+en dur : les textures 3 et 4 couvrent exactement les 56 parties des cinq
+assemblages et rien d'autre, ce qui les identifie. Il a été mesuré sur `TEST`
+seulement, donc l'option se refuse sur les autres décors plutôt que d'y jeter
+de la géométrie légitime.
+
 ### Ce qui reste inconnu
 
 **Le premier mot d'un renvoi.** Son haut octet vaut toujours `0x5F` et ses
@@ -943,7 +985,8 @@ Scripts Python, sans dépendance, pour Windows.
 | `tables_sh4.py` | quatre découvreurs — qui charge un littéral, qui saute ici, les tables de `BRAF`, et le graphe d'appels remonté |
 | `decor_vers_entree.py` | fait voter un dossier de dump pour trouver l'entrée MDL d'un décor |
 | `rubans_dc.py` | le format de ruban, lu exactement — en-tête, sommet, renvoi |
-| `export_decor.py` | sort un décor en OBJ + MTL + textures, sans rien reconstituer |
+| `export_decor.py` | sort un décor en OBJ + MTL + textures ; `--anneau` réplique les émetteurs |
+| `importer_blender.py` | à lancer DANS Blender : pose les modes d'adressage et la transparence |
 | `gdb_flycast.py` | client GDB distant pour Flycast, en bibliothèque standard |
 
 Cinq lanceurs `.cmd` enchaînent ce qu'il faut, sans ligne à recopier :
