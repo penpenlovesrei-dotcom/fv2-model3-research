@@ -1392,6 +1392,53 @@ seule du décor.
 Mesure finale sur le décor d'entraînement : 362 polygones en ombrage fixe,
 octets d'ombre étalés de 0 à 255, moyenne 92 pour le sol et 52 pour le dessous.
 
+### Trois défauts vus à l'écran, et ce que chacun était
+
+Le décor converti a été affiché dans le port recompilé par un crochet qui
+remplace la scène du jeu par celle d'ici. Trois défauts sont apparus, dans cet
+ordre, et aucun ne venait de la géométrie.
+
+**Le sol presque blanc.** L'éclairage n'existe pas pour ces parties : voir la
+section précédente. La couleur est peinte dans le sommet, et le bloc de
+flottants dont on avait tiré une ambiante était de la donnée morte.
+
+**On était dehors, sous le cylindre.** Le recul de caméra se prenait sur un
+percentile à 0,9 des rayons de groupe, pour écarter l'enveloppe. Mais le
+lointain du décor d'entraînement n'est pas UN groupe, il y en a **cinq** :
+l'enveloppe à 1 000 et quatre grappes d'émetteurs à ~1 020. Le percentile
+tombait dessus et la caméra se posait à 2 470 unités. Le décor utile se mesure
+ainsi, par groupe :
+
+| groupe | contenu | rayon | y |
+|---|---|---|---|
+| 8 | le sol, texture 0 | 4,78 | ≈ −0,1 |
+| 9 | le dessous, texture 5 | 10,12 | −5,48 … 0 |
+| 4-7, 11-14 | émetteurs et faisceaux du ring | 8,6 – 9,6 | 0 … 3,4 |
+| 0-3 | les quatre grappes lointaines | ≈ 1 020 | ±1,4 |
+| 15 | l'enveloppe, texture 2 | 1 000 | ±500 |
+
+On garde désormais ce qui tient dans **dix fois la médiane** des rayons, soit
+10,12 : deux ordres de grandeur séparent le décor de ce qui l'entoure, aucun
+seuil n'est à régler à la main.
+
+**Les émetteurs empilés d'un seul côté.** La Dreamcast ne stocke qu'un coin et
+réplique les trois autres à l'exécution — c'est la chaîne de fratrie décrite
+plus haut (`N = 202` pour les émetteurs, `8` pour les faisceaux). Il fallait
+convertir avec `--anneau`, qui écarte d'abord les grappes parasites du centre
+puis fait tourner le coin extérieur d'un quart de tour quatre fois : les
+émetteurs passent de 704 à 1 408 polygones, la scène de 16 à 36 groupes.
+
+**Les faisceaux en barres rouges opaques.** Les **bits 0-2 du mot 6** sont
+« texture alpha », et sans eux le rendu fait `t.a = 1` : la texture est bien
+échantillonnée, son alpha est jeté. Le moteur ne teste que leur non-nullité.
+Mesure sur la planche : la texture du faisceau est en RGBA4 et **65,6 % de ses
+texels ont un alpha nul**, les autres 13, 14 ou 15 — un trait lumineux sur fond
+vide, qu'on rendait sur fond plein.
+
+Après ces trois corrections, le décor s'affiche : 3 184 polygones relus sur
+3 184 émis, 36 modèles atteints sur 36, et le texte de l'écran d'avertissement
+se lit **à travers** les faisceaux.
+
 ## La place pour la geometrie : le VROM n'est pas la bonne question
 
 Le VROM est plein. Mesure sur les 64 Mio reconstitues : **aucun bloc de 2 Kio
