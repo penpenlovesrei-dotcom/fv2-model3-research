@@ -119,7 +119,7 @@ def noeud(enfant_mots, frere_mots, rayon, dernier):
     return n
 
 
-def matrices():
+def matrices(recul=24.0, hauteur=4.0, pique=12.0):
     """La table de matrices : douze flottants chacune, translation en tete puis
     la 3x3 PAR RANGEES. `mult_matrix` de r3d_scene.cpp :
 
@@ -129,18 +129,33 @@ def matrices():
 
     Les deux premieres sont relevees dans la table du jeu (0x802A80) et non
     inventees : la 0 est la matrice de base que le viewport applique toujours,
-    une permutation d'axes ; la 1 est le RECUL DE CAMERA, (0, -0,6, -3,1), ce
-    qui recoupe les 2,80 et 3,00 de l'enregistrement de decor.
+    une permutation d'axes, et elle est reprise telle quelle. La 1 porte le
+    recul de camera : le jeu y met (0, -0,6, -3,1), mais ce recul-la cadre un
+    ring de rayon 1,3 et pas un decor de rayon 10, donc on le recalcule.
     """
     m0 = [0.0, 0.0, 0.0,
           0.0, 0.0, -1.0,
           1.0, 0.0, 0.0,
           0.0, -1.0, 0.0]
-    m1 = [0.0, -0.6, -3.1,
-          1.0, 0.0, 0.0,
-          0.0, 1.0, 0.0,
-          0.0, 0.0, 1.0]
-    return m0 + m1
+    return m0 + matrice_camera(recul, hauteur, pique)
+
+
+def matrice_camera(recul, hauteur, pique_deg):
+    """La matrice 1 : ou se tient la camera, et de combien elle pique.
+
+    Le jeu y met (0, -0,6, -3,1) -- un recul de 3,1 pour un ring de rayon 1,3.
+    Le decor d'entrainement fait pres de 10 unites de rayon, et le champ
+    horizontal vaut 45 degres (0,382683 = sin 22,5), donc il faut reculer de
+    rayon / tan(22,5) = rayon / 0,4142 pour le cadrer entier.
+
+    Le pique est une rotation autour de X, posee dans la 3x3 par rangees.
+    """
+    a = math.radians(pique_deg)
+    c, s = math.cos(a), math.sin(a)
+    return [0.0, -hauteur, -recul,
+            1.0, 0.0, 0.0,
+            0.0, c, -s,
+            0.0, s, c]
 
 
 def table_lod():
@@ -226,6 +241,31 @@ def code_taille(px):
 
 # ------------------------------------------------------------ les textures
 
+# Les deux tables du rendu : le niveau n vit a (MIP_X[n], MIP_Y[n]) dans la
+# planche, et la place de la texture y est decalee de n vers la droite.
+MIP_X = (0, 1024, 1536, 1792, 1920, 1984, 2016, 2032, 2040, 2044, 2046, 2047)
+MIP_Y = (0, 512, 768, 896, 960, 992, 1008, 1016, 1020, 1022, 1023)
+
+
+def texel(r, g, b, a, fmt):
+    if fmt == FORMAT_RGBA4:
+        return ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)
+    return (0 if a < 128 else 0x8000) | ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+
+
+def reduit(pix, w, h):
+    """Un niveau de moitie, par moyenne de quatre texels."""
+    nw, nh = max(1, w // 2), max(1, h // 2)
+    out = []
+    for y in range(nh):
+        for x in range(nw):
+            q = [pix[(2 * y + dy) * w + (2 * x + dx)]
+                 for dy in (0, 1) for dx in (0, 1)
+                 if (2 * y + dy) < h and (2 * x + dx) < w]
+            out.append(tuple(sum(c[k] for c in q) // len(q) for k in range(4)))
+    return out, nw, nh
+
+
 def planche(indice_mdl):
     """Place les textures de l'entree dans une planche et les convertit.
 
@@ -253,17 +293,26 @@ def planche(indice_mdl):
         transparente = bool(pix) and sum(1 for q in pix if q[3] < 255) * 100 > len(pix)
         fmt = FORMAT_RGBA4 if transparente else FORMAT_RGB5
         if pix and y + h <= PLANCHE_H:
-            for py in range(h):
-                for px in range(w):
-                    r, g, b, a = pix[py * w + px]
-                    if fmt == FORMAT_RGBA4:
-                        t = ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)
-                    else:
-                        t = (0 if a < 128 else 0x8000) | ((r >> 3) << 10) \
-                            | ((g >> 3) << 5) | (b >> 3)
-                    o = ((y + py) * PLANCHE_L + (x + px)) * 2
-                    sheet[o] = t & 0xFF
-                    sheet[o + 1] = t >> 8
+            # Le niveau 0, puis TOUS LES NIVEAUX DE DETAIL. Le rendu les
+            # echantillonne -- `lod = -log2(wi * wi * a[10])`, borne par
+            # `floor(log2(min(w,h))) - 1` -- et une planche qui n'a que le
+            # niveau 0 rend du vide des que la surface s'eloigne. C'etait la
+            # cause du bariolage a l'ecran.
+            niveaux = max(0, int(math.log2(min(w, h))) - 1)
+            cur, cw, ch = pix, w, h
+            for n in range(niveaux + 1):
+                if n:
+                    cur, cw, ch = reduit(cur, cw, ch)
+                ox, oy = MIP_X[n] + (x >> n), MIP_Y[n] + (y >> n)
+                if ox + cw > PLANCHE_L or oy + ch > PLANCHE_H:
+                    break
+                for py in range(ch):
+                    base = ((oy + py) * PLANCHE_L + ox) * 2
+                    for px in range(cw):
+                        t = texel(cur[py * cw + px][0], cur[py * cw + px][1],
+                                  cur[py * cw + px][2], cur[py * cw + px][3], fmt)
+                        sheet[base + px * 2] = t & 0xFF
+                        sheet[base + px * 2 + 1] = t >> 8
         places.append({"i": i, "x": x, "y": y, "w": w, "h": h,
                        "format": fmt, "page": 0, "transparente": transparente})
         x += w
@@ -295,8 +344,12 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000):
     xc, yc = place["x"] // 32, place["y"] // 32
     h[3] |= (code_taille(place["w"]) << 3) | code_taille(place["h"])
     h[3] |= 0xC0
-    h[4] = 0xFFFFFF00 | ((place["page"] & 1) << 6) | (xc & 0x1F)
-    h[5] = ((lod & 0xFFFFFF) << 8) | (yc & 0x1F) | (((xc >> 5) & 1) << 7)
+    # L'adresse X tient sur SIX bits, et le rendu les recompose ainsi :
+    #     m.x = 32 * (((h[4] & 0x1F) << 1) | ((h[5] >> 7) & 1))
+    # Les cinq bits du mot 4 sont donc les POIDS FORTS et le bit 7 du mot 5 le
+    # poids faible -- l'inverse de ce qu'on suppose en lisant le commentaire.
+    h[4] = 0xFFFFFF00 | ((place["page"] & 1) << 6) | ((xc >> 1) & 0x1F)
+    h[5] = ((lod & 0xFFFFFF) << 8) | (yc & 0x1F) | ((xc & 1) << 7)
     h[6] |= (place["format"] & 7) << 7
     if place["transparente"]:
         h[6] |= 1 << 31                        # test de contour
@@ -497,7 +550,12 @@ def scene(listes, base_poly, base_cull, base_hi):
         noeuds.extend(noeud(base_poly + off, base_cull + 10 * (i + 2),
                             rayon, i == len(listes) - 1))
 
-    mat = matrices()
+    # Le recul se calcule sur le rayon du decor SANS son enveloppe : celle-ci
+    # fait 1118 unites et cadrerait la camera a deux kilometres.
+    rayons = sorted(r for _o, r, _n in listes)
+    utile = rayons[int(len(rayons) * 0.9)] if rayons else 10.0
+    recul = max(6.0, utile / 0.4142)
+    mat = matrices(recul=recul, hauteur=utile * 0.35, pique=14.0)
     lod = table_lod()
     adr_vp = base_hi
     adr_mat = base_hi + 0x28
@@ -598,6 +656,15 @@ def main(args):
     bloc_hi = [hi.get(i, 0) for i in range(base_hi, hi_max)]
     (dossier / ("%s_culling_haut.bin" % nom)).write_bytes(
         struct.pack("<%dI" % len(bloc_hi), *bloc_hi))
+    # Les memes, sous les noms fixes que lit l'injection de l'emulateur
+    # (src/video/r3d_inject.h de fv2-recomp, variable VF3_SCENE).
+    (dossier / "polygones.bin").write_bytes(brut)
+    (dossier / "noeuds.bin").write_bytes(
+        struct.pack("<%dI" % len(noeuds), *noeuds))
+    (dossier / "culling_haut.bin").write_bytes(
+        struct.pack("<%dI" % len(bloc_hi), *bloc_hi))
+    if sheet:
+        (dossier / "planche.bin").write_bytes(sheet)
     if sheet:
         (dossier / ("%s_planche.bin" % nom)).write_bytes(sheet)
 
