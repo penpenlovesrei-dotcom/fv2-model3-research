@@ -95,6 +95,29 @@ def pose_transparence(mat):
     return True
 
 
+def recule_le_clipping(fin=100000.0):
+    """Repousse le plan lointain des vues 3D.
+
+    Mesure sur le decor d'entrainement : le decor d'enveloppe (groupe 15) va
+    de -1000 a +1000 en x et z, soit 2000 unites, autour d'une scene qui en
+    fait 14. Or Blender coupe a 1000 m par defaut -- les parois tombent pile
+    sur la limite, l'essentiel est au-dela, et ce qui survit a la coupe change
+    quand la camera bouge. C'est une masse grise mouvante, pas un defaut de
+    lecture.
+    """
+    n = 0
+    for ecran in bpy.data.screens:
+        for zone in ecran.areas:
+            if zone.type != "VIEW_3D":
+                continue
+            for espace in zone.spaces:
+                if espace.type == "VIEW_3D":
+                    espace.clip_end = fin
+                    espace.clip_start = 0.01
+                    n += 1
+    return n
+
+
 def main():
     nom = DECOR
     if "--" in sys.argv:
@@ -127,6 +150,9 @@ def main():
     for k in sorted(modes):
         print("      %-14s adressage %s%s"
               % (k, modes[k], "  + melange alpha" if k in transparentes else ""))
+    n = recule_le_clipping()
+    print("    Plan de clipping lointain repousse a 100 000 sur %d vue(s) 3D :" % n)
+    print("    le decor d'enveloppe fait 2000 unites, Blender coupe a 1000.")
     print("    Pour voir les textures : passez la vue 3D en Apercu du materiau")
     print("    (la troisieme sphere en haut a droite, ou Z puis Apercu).")
 
