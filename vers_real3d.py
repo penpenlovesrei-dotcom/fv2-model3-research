@@ -165,27 +165,56 @@ def table_lod():
     return [0.05, 1000.0, 0.025, 1000.0, 0.015, 10000.0, 0.0, 100000.0]
 
 
-def ambiant_du_decor(b, parts):
-    """L'ambiante, prise dans la donnee et non inventee.
+def couleur_sommet(b, off):
+    """Pour une partie a ColType 1 : (normale, ombre) d'un sommet.
 
-    Chaque partie Dreamcast porte en +0x28 un bloc de neuf flottants dont les
-    trois derniers sont une couleur d'ambiante. Sur le decor d'entrainement :
-    0,300 pour 40 des 80 parties, 1,000 pour 34, et 1,5/1,6/1,63 pour six.
+    IL N'Y A PAS DE SOURCE LUMINEUSE POUR CES PARTIES. Le PCW de l'en-tete
+    (+0x00) porte le ColType en bits 4-5, et il partage l'archive sans une
+    exception sur 374 016 sommets :
 
-    Le Model 3 n'a qu'UNE ambiante par viewport, alors on prend la dominante.
-    Ca compte : le rendu calcule `min(1, soleil * max(0, N.L) + ambiante)`, donc
-    une ambiante de 1 sature le terme et supprime tout ombrage -- c'est ce qui
-    rendait le sol blanc au lieu de gris.
+        ColType 1  (PCW&0xFF = 0x1c, 0x1d, 0x9c)   10 875 sommets
+            +0x0C  normale empaquetee, 3 octets signes /127, 4e octet nul
+            +0x10  couleur de base    ARGB8888
+            +0x14  couleur d'offset   ARGB8888, toujours EGALE a la precedente
+        ColType 2 et 3  (0x2c, 0x2d, 0xac, 0x3c, 0x3d, 0xbc)
+            +0x0C  normale, trois flottants, unitaire a 99,99 %
+
+    Mesure : 0,00 % de normales unitaires en ColType 1 contre 100,00 % de
+    « deux ARGB egaux », et l'inverse exact en ColType 2 et 3. La couleur est
+    donc PEINTE dans le sommet : l'ombre du sol est dans la donnee, pas
+    calculee. Alpha vaut 255 partout, 95,12 % des couleurs sont exactement
+    neutres (R = G = B) et 97,5 % le sont a huit niveaux pres -- un scalaire
+    les porte sans perte visible, ce que demande le Model 3.
+
+    CE QUI ETAIT FAUX AVANT. On prenait pour ambiante le dernier triplet du
+    bloc de neuf flottants en +0x28. Ce bloc est `alpha | Face Color ARGB |
+    Face Offset Color ARGB`, et les deux couleurs de face ne servent QU'AUX
+    ColType 2 et 3 -- en ColType 1 elles sont mortes, le sommet les remplace.
+    Le sol porte 1,5/1,6/1,63 : de la donnee morte, au-dessus de 1, qui saturait
+    tout et rendait le sol blanc.
     """
-    from collections import Counter
-    c = Counter()
-    for en, _rub, _som in parts:
-        f = struct.unpack_from("<9f", b, en["offset"] + 0x28)
-        c[round(f[6], 3)] += 1
-    return c.most_common(1)[0][0] if c else 0.3
+    bx, by, bz, _ = struct.unpack_from("<4b", b, off + 0x0C)
+    c = struct.unpack_from("<I", b, off + 0x10)[0]
+    r, v, bl = (c >> 16) & 255, (c >> 8) & 255, c & 255
+    return (bx / 127.0, by / 127.0, bz / 127.0), (r * 299 + v * 587 + bl * 114) // 1000
 
 
-def viewport(premier_noeud, base_mat, base_lod, ambiante=0.3,
+def face_color(b, en):
+    """La Face Color d'une partie, en octets -- utile aux ColType 2 et 3.
+
+    Les neuf flottants de +0x28 : alpha, puis deux quadruplets ARGB. Le second
+    a toujours un alpha nul, c'est la couleur d'OFFSET ; le premier est la
+    Face Color. En ColType 2 et 3 le sommet ne porte qu'une intensite et c'est
+    elle que la machine module -- mais cette intensite, la Dreamcast la calcule
+    au vol depuis la normale, et le vecteur de lumiere vit en RAM (aucune
+    constante unitaire n'est chargee pres d'un FIPR dans tout l'executable).
+    Faute de l'avoir, on rend ces parties A PLAT a leur Face Color.
+    """
+    f = struct.unpack_from("<9f", b, en["offset"] + 0x28)
+    return tuple(max(0, min(255, int(round(x * 255.0)))) for x in f[2:5])
+
+
+def viewport(premier_noeud, base_mat, base_lod, ambiante=0.0,
              largeur=495.75, hauteur=384.0):
     """Les 0x28 mots d'un viewport, copies de celui que le jeu pose en
     0x800000 -- frustum symetrique a 45 degres (0,382683 = sin 22,5), plein
@@ -213,6 +242,12 @@ def viewport(premier_noeud, base_mat, base_lod, ambiante=0.3,
     v[0x1A] = 0                          # coin haut gauche
     v[0x1D] = v[0x1E] = 0x00100640
     v[0x1F], v[0x21] = _f(0.125), _f(8.0)
+    # AMBIANTE NULLE, SOLEIL A UN. Le rendu calcule
+    #     li = soleil * intensite + ambiante
+    # et, sur un polygone a ombrage fixe, `soleil` est l'octet du sommet. Avec
+    # 1 et 0 on obtient donc li = octet / 255 exactement : le gris peint dans
+    # la donnee Dreamcast arrive a l'ecran sans rien y ajouter. Toute ambiante
+    # non nulle ECLAIRCIRAIT le sol par-dessus sa propre ombre.
     amb = max(0, min(255, int(round(ambiante * 255.0))))
     v[0x24] = amb << 8                   # ambiante, bits 8-15
     v[0x25] = 0                          # pas de brouillard
@@ -344,24 +379,50 @@ def planche(indice_mdl):
 
 # ----------------------------------------------------------- la conversion
 
-def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000):
-    """Les sept mots d'un polygone."""
+def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000,
+           ombrage_fixe=False, couleur=None):
+    """Les sept mots d'un polygone.
+
+    DEUX REGIMES, selon le ColType de la partie Dreamcast d'origine.
+
+    `ombrage_fixe` (ColType 1) : le Model 3 a exactement le pendant du sommet
+    peint. On pose le bit 5 du mot 1 et on EFFACE le bit 3, car le rendu lit
+    `fixed_shading = (h[1] & 0x20) && !smooth_shading` ; on pose aussi le bit 7
+    du mot 0, qui fait lire l'octet d'ombre NON SIGNE (`(d[0] & 0xFF) / 255`)
+    au lieu de signe. Ce meme bit 7 allume le speculaire, mais son intensite
+    est dans les bits 26-31 du mot 0, laisses nuls : il n'ajoute rien.
+
+    Sinon (ColType 2 et 3) : on pose le bit 16 du mot 6, « pas d'eclairage »,
+    et la couleur du polygone porte la Face Color. Faute du vecteur de lumiere
+    de la Dreamcast, mieux vaut un a-plat juste qu'un ombrage invente.
+    """
     nx, ny, nz = normale
     h = [0] * 7
     h[0] = 0                                   # le masque est pose par l'appelant
     h[1] = fixe24(nx, ECHELLE_NORMALE) | 0x02  # bit 1 : couleur dans le mot 4
-    h[1] |= 0x08                               # bit 3 : normales par sommet
+    if ombrage_fixe:
+        h[0] |= 0x80                           # bit 7 : l'octet d'ombre est non signe
+        h[1] |= 0x20                           # bit 5 : ombrage fixe (bit 3 efface)
+    else:
+        h[1] |= 0x08                           # bit 3 : normales par sommet
     h[1] |= 0x10                               # bit 4 : double face
     if dernier:
         h[1] |= 0x04                           # bit 2 : dernier polygone
     h[2] = fixe24(ny, ECHELLE_NORMALE)
     h[2] |= (1 if miroir_v else 0) | ((1 if miroir_u else 0) << 1)
     h[3] = fixe24(nz, ECHELLE_NORMALE)
+    # La couleur du polygone occupe les bits 8-31 du mot 4 : le rendu la lit
+    # en `h[4] >> 24, >> 16, >> 8`, les sept bits bas restant a l'adresse de
+    # texture. Blanc par defaut, pour que la texture passe telle quelle.
+    r, v_, bl = couleur if couleur else (255, 255, 255)
+    col = ((r & 255) << 16 | (v_ & 255) << 8 | (bl & 255)) << 8
     h[6] = 1 << 10                             # texture
+    if not ombrage_fixe:
+        h[6] |= 1 << 16                        # bit 16 : pas d'eclairage
     if place is None:
-        h[4] = 0xFFFFFF00                      # blanc
+        h[4] = col
         h[3] |= 0xC0                           # lissage U et V
-        h[6] = 1 << 23                         # opaque, et le mot reste non nul
+        h[6] = (1 << 23) | (h[6] & (1 << 16))  # opaque, et le mot reste non nul
         return h
     xc, yc = place["x"] // 32, place["y"] // 32
     h[3] |= (code_taille(place["w"]) << 3) | code_taille(place["h"])
@@ -370,7 +431,7 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000):
     #     m.x = 32 * (((h[4] & 0x1F) << 1) | ((h[5] >> 7) & 1))
     # Les cinq bits du mot 4 sont donc les POIDS FORTS et le bit 7 du mot 5 le
     # poids faible -- l'inverse de ce qu'on suppose en lisant le commentaire.
-    h[4] = 0xFFFFFF00 | ((place["page"] & 1) << 6) | ((xc >> 1) & 0x1F)
+    h[4] = col | ((place["page"] & 1) << 6) | ((xc >> 1) & 0x1F)
     h[5] = ((lod & 0xFFFFFF) << 8) | (yc & 0x1F) | ((xc & 1) << 7)
     h[6] |= (place["format"] & 7) << 7
     if place["transparente"]:
@@ -381,9 +442,22 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000):
     return h
 
 
-def sommet(x, y, z, nx, ny, nz, u, v, largeur, hauteur):
-    """Les quatre mots d'un sommet."""
+def sommet(x, y, z, nx, ny, nz, u, v, largeur, hauteur, ombre=None):
+    """Les quatre mots d'un sommet.
+
+    Les trois octets bas portent la normale -- sauf en ombrage fixe, ou le
+    rendu ne lit QUE l'octet bas du premier mot, et comme l'ombre : les deux
+    autres restent nuls pour ne rien promettre de faux.
+    """
     d = [0, 0, 0, 0]
+    if ombre is not None:
+        d[0] = fixe24(x, ECHELLE_SOMMET) | (max(0, min(255, int(ombre))))
+        d[1] = fixe24(y, ECHELLE_SOMMET)
+        d[2] = fixe24(z, ECHELLE_SOMMET)
+        cu = max(0, min(0xFFFF, int(round(u * largeur * ECHELLE_UV))))
+        cv = max(0, min(0xFFFF, int(round(v * hauteur * ECHELLE_UV))))
+        d[3] = (cu << 16) | cv
+        return d
     d[0] = fixe24(x, ECHELLE_SOMMET) | octet_normale(nx)
     d[1] = fixe24(y, ECHELLE_SOMMET) | octet_normale(ny)
     d[2] = fixe24(z, ECHELLE_SOMMET) | octet_normale(nz)
@@ -416,6 +490,11 @@ def convertit(nom, indice_mdl, anneau=False):
             if anneau and not E.garde(b, en, hauteurs):
                 continue
             place = places[en["index_texture"]] if en["index_texture"] < len(places) else None
+            # ColType 1 : le sommet porte sa couleur, il n'y a rien a eclairer.
+            # ColType 2 et 3 : le sommet porte une normale et la Dreamcast en
+            # tire une intensite au vol -- voir couleur_sommet() et face_color().
+            peinte = en["coltype"] == 1
+            fcol = None if peinte else face_color(b, en)
             flip = (en["tsp"] >> 17) & 3
             mu, mv = bool(flip & 2), bool(flip & 1)
             # Le champ de coordonnee est NON SIGNE sur 16 bits, or les UV
@@ -448,21 +527,27 @@ def convertit(nom, indice_mdl, anneau=False):
                         for off in tri:
                             x, y, z, u, v = som[off]
                             rx, rz = E.tourne(x, z, quart)
-                            nx, ny, nz = struct.unpack_from("<3f", b, off + 12)
-                            # Le test est ecrit a l'endroit : sur les parties a
-                            # ColType 1 ces douze octets portent des couleurs, et
-                            # la racine rend NaN. Or toute comparaison avec NaN
-                            # est fausse -- `n'est pas unitaire` laisserait donc
-                            # passer le NaN, `est unitaire` l'ecarte.
-                            n = nx * nx + ny * ny + nz * nz
-                            if 0.98 <= n <= 1.02:
+                            if peinte:
+                                # Ces douze octets ne sont pas une normale
+                                # flottante : trois octets signes puis deux
+                                # ARGB8888 egaux. L'ancien lecteur les lisait
+                                # en flottants, obtenait NaN, et jetait la
+                                # couleur en la remplacant par un +Y -- c'est
+                                # pour ca que le sol arrivait blanc.
+                                (nx, ny, nz), ombre = couleur_sommet(b, off)
                                 nx, nz = E.tourne(nx, nz, quart)
                             else:
-                                nx, ny, nz = 0.0, 1.0, 0.0
+                                nx, ny, nz = struct.unpack_from("<3f", b, off + 12)
+                                ombre = None
+                                n = nx * nx + ny * ny + nz * nz
+                                if 0.98 <= n <= 1.02:
+                                    nx, nz = E.tourne(nx, nz, quart)
+                                else:
+                                    nx, ny, nz = 0.0, 1.0, 0.0
                             coins.append(((rx, y, rz), (nx, ny, nz),
-                                          u + du, v + dv))
+                                          u + du, v + dv, ombre))
                         triangles.append((place, mu, mv, coins,
-                                          (grs.index(g), quart)))
+                                          (grs.index(g), quart), peinte, fcol))
 
     # UNE LISTE DE POLYGONES PAR GROUPE. Le groupe est l'objet du format
     # Dreamcast (voir rubans_dc.groupes) et devient ici l'unite que designe un
@@ -480,7 +565,7 @@ def convertit(nom, indice_mdl, anneau=False):
         precedent = None
         lot = par_groupe[cle]
         rayon = 0.0
-        for k, (place, mu, mv, coins, _c) in enumerate(lot):
+        for k, (place, mu, mv, coins, _c, peinte, fcol) in enumerate(lot):
             dernier = k == len(lot) - 1
             pos = [c[0] for c in coins]
             for p in pos:
@@ -490,7 +575,8 @@ def convertit(nom, indice_mdl, anneau=False):
             sz = sum(c[1][2] for c in coins)
             ln = math.sqrt(sx * sx + sy * sy + sz * sz)
             nrm = (sx / ln, sy / ln, sz / ln) if ln > 1e-6 else normale_de_face(pos)
-            h = entete(place, nrm, dernier, mu, mv)
+            h = entete(place, nrm, dernier, mu, mv,
+                       ombrage_fixe=peinte, couleur=fcol)
             neufs = coins
             if precedent is not None and precedent[1] == coins[0] and precedent[2] == coins[1]:
                 h[0] |= 0b0110
@@ -499,9 +585,9 @@ def convertit(nom, indice_mdl, anneau=False):
             mots.extend(h)
             lw = place["w"] if place else 1
             lh = place["h"] if place else 1
-            for (p, nrm_s, u, v) in neufs:
+            for (p, nrm_s, u, v, omb) in neufs:
                 mots.extend(sommet(p[0], p[1], p[2], nrm_s[0], nrm_s[1], nrm_s[2],
-                                   u, v, lw, lh))
+                                   u, v, lw, lh, omb))
             precedent = coins
         # Pas de mot de bourrage : la liste finit sur le BIT 2 DU MOT 1 du
         # dernier polygone, que r3d_scene.cpp lit comme `if (h[1] & 4) break;`.
@@ -512,7 +598,9 @@ def convertit(nom, indice_mdl, anneau=False):
 
     bilan = {"triangles": len(triangles), "partages": partages,
              "mots": len(mots), "octets": len(mots) * 4,
-             "groupes": len(listes), "ambiante": ambiant_du_decor(b, parts)}
+             "groupes": len(listes), "ambiante": 0.0,
+             "peintes": sum(1 for t in triangles if t[5]),
+             "eclairees": sum(1 for t in triangles if not t[5])}
     return mots, listes, places, sheet, bilan, triangles
 
 
@@ -558,7 +646,7 @@ def _s24(mot):
     return v - (1 << 24) if v & (1 << 23) else v
 
 
-def scene(listes, base_poly, base_cull, base_hi, ambiante=0.3):
+def scene(listes, base_poly, base_cull, base_hi, ambiante=0.0):
     """Assemble la scene entiere : viewport, matrices, LOD, racine, chaine.
 
     Deux memoires, deux bases. Les modeles vont en RAM de POLYGONES, les
@@ -740,7 +828,7 @@ def main(args):
             if dst is None or any(x is None for x in dst):
                 manques += 1
                 continue
-            for (p0, _n2, u, v), (p1, u1, v1) in zip(src[3], dst):
+            for (p0, _n2, u, v, _o), (p1, u1, v1) in zip(src[3], dst):
                 for k in range(3):
                     pire_p = max(pire_p, abs(p0[k] - p1[k]))
                 pire_uv = max(pire_uv, abs(u - u1), abs(v - v1))

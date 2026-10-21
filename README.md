@@ -1327,6 +1327,71 @@ Les trois bases sont au-dessus de ce que le jeu occupe (`0x58FC5`, `0x79797`,
   la RAM de textures n'a pas ete relevee.
 
 
+## L'éclairage : il n'y en a pas, la couleur est peinte dans le sommet
+
+Le décor converti arrivait avec un sol **presque blanc** au lieu du gris de la
+Dreamcast. La cause n'était pas un réglage de lumière mal choisi : c'était
+d'avoir cherché une lumière là où il n'y en a pas.
+
+**Le PCW décide.** Le premier mot de l'en-tête d'une partie (`+0x00`) est le
+*Parameter Control Word* du PowerVR, et ses bits 4-5 portent le `ColType`. Il
+partage l'archive en deux familles, sans une exception sur **374 016 sommets** :
+
+| `PCW & 0xFF` | ColType | parties | sommets | normale unitaire | deux ARGB égaux |
+|---|---|---|---|---|---|
+| `0x1c`, `0x1d`, `0x9c` | **1** | 826 | 10 875 | **0,00 %** | **100,00 %** |
+| `0x2c`, `0x2d`, `0xac` | 2 | 7 254 | 204 647 | 99,98 % | 0,00 % |
+| `0x3c`, `0x3d`, `0xbc` | 3 | 7 479 | 158 494 | 100,00 % | 0,00 % |
+
+Les douze octets entre la position et les coordonnées de texture ne sont donc
+**pas toujours une normale**. En ColType 1 ils valent :
+
+    +0x0C   normale empaquetée, trois octets signés /127, quatrième octet nul
+    +0x10   couleur de base    ARGB8888
+    +0x14   couleur d'offset   ARGB8888, toujours ÉGALE à la précédente
+
+La normale empaquetée est unitaire à **100,00 %**, l'alpha vaut 255 partout,
+**95,12 %** des couleurs sont exactement neutres (R = G = B) et 97,5 % le sont à
+huit niveaux près. La luminance couvre toute la plage, du noir au blanc.
+
+Autrement dit : **pour ces parties la Dreamcast ne calcule rien.** L'ombre du
+sol est peinte sommet par sommet dans la donnée. Le sol et le dessous du sol du
+décor d'entraînement sont tous deux en ColType 1.
+
+**L'erreur précédente, et pourquoi elle était invisible.** Chaque partie porte
+en `+0x28` neuf flottants, qui se lisent `alpha | Face Color ARGB | Face Offset
+Color ARGB` — le second quadruplet a toujours un alpha nul, ce qui l'identifie.
+On en avait tiré une ambiante de viewport. Or ces deux couleurs de face **ne
+servent qu'aux ColType 2 et 3** : en ColType 1 le sommet les remplace et elles
+sont mortes. Le sol portait `1,5 / 1,6 / 1,63` — de la donnée morte, au-dessus
+de 1, qui saturait le terme d'éclairage et blanchissait tout. Et le lecteur de
+sommets, lui, lisait ces douze octets en flottants, obtenait `NaN`, et jetait la
+couleur en la remplaçant par un `+Y`.
+
+**Le pendant exact sur Model 3.** Le Real3D a l'*ombrage fixe* : un octet
+d'intensité par sommet, lu à la place du produit scalaire.
+
+    h[1] bit 5 posé, bit 3 effacé    fixed_shading = (h[1] & 0x20) && !smooth
+    h[0] bit 7 posé                  fixed_shade = (d[0] & 0xFF) / 255, NON signé
+    h[0] bits 26-31 nuls             le spéculaire qu'allume le bit 7 n'ajoute rien
+    viewport : soleil 1, ambiante 0  li = soleil * intensité + ambiante = l'octet
+
+Le gris de la Dreamcast arrive donc à l'écran sans rien y ajouter, et les
+sommets partagés le gardent : le moteur copie la structure entière
+(`v[j] = prev[i]`), l'ombre comprise.
+
+**Ce qui reste ouvert.** Les parties à ColType 2 et 3 — les émetteurs, les
+faisceaux — portent de vraies normales, et la Dreamcast en tire une intensité à
+l'exécution. Le vecteur de lumière n'est pas dans l'exécutable : les 61
+occurrences de `FIPR` ne chargent aucune constante unitaire, et les globales
+qu'elles lisent sont en BSS. Faute de l'avoir, ces parties sont rendues **à
+plat** à leur Face Color (bit 16 du mot 6, « pas d'éclairage »). C'est un
+a-plat juste plutôt qu'un ombrage inventé — mais c'est une approximation, et la
+seule du décor.
+
+Mesure finale sur le décor d'entraînement : 362 polygones en ombrage fixe,
+octets d'ombre étalés de 0 à 255, moyenne 92 pour le sol et 52 pour le dessous.
+
 ## La place pour la geometrie : le VROM n'est pas la bonne question
 
 Le VROM est plein. Mesure sur les 64 Mio reconstitues : **aucun bloc de 2 Kio
