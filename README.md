@@ -22,6 +22,8 @@ les bases de codes de triche, ni dans les guides de la version Dreamcast.
 - [La résolution des identifiants de ressource](#la-résolution-des-identifiants-de-ressource)
 - [Les ressources 2D de la Dreamcast](#les-ressources-2d-de-la-dreamcast-et-lécran-titre-du-19980605)
 - [Les outils](#les-outils)
+- [La place pour la géométrie](#la-place-pour-la-géométrie--le-vrom-nest-pas-la-bonne-question)
+- [Reste à faire](#reste-à-faire)
 - [Questions ouvertes](#questions-ouvertes)
 - [Portée et limites](#portée-et-limites)
 
@@ -1077,6 +1079,100 @@ d'environnement `FV2_ZIP` et `FV2_CDI`.
 
 `symbols.csv` est réinjectable dans un projet Ghidra pour retrouver les noms
 d'origine plutôt que des étiquettes automatiques.
+
+
+## La place pour la geometrie : le VROM n'est pas la bonne question
+
+Le VROM est plein. Mesure sur les 64 Mio reconstitues : **aucun bloc de 2 Kio
+n'est nul**, et a 512 octets il ne reste que 0,10 % de libre. Chercher a y
+caser un decor de plus n'a pas d'issue.
+
+Mais la geometrie n'a pas a y aller. `src/video/r3d_scene.cpp` tranche en une
+ligne :
+
+```c
+return addr < 0x100000 ? poly + addr : vrom + addr;
+```
+
+Une adresse de modele fait 24 bits de **mots**, et **en dessous de `0x100000`
+elle ne designe pas le VROM mais la RAM de polygones** — 4 Mio de RAM que le
+processeur remplit au chargement. Un modele depose la s'adresse exactement
+comme un modele de VROM.
+
+Deux consequences. D'abord, les 4 premiers Mio du VROM ne sont **jamais**
+atteignables comme donnees de modele : cette plage d'adresses est occupee par
+la RAM de polygones. Ensuite, et c'est ce qui compte, il y a de la place
+ailleurs.
+
+### Ce qui est libre, mesure sur une sauvegarde d'etat
+
+Le bloc `Real3D` d'une sauvegarde Supermodel porte le pool memoire dans cet
+ordre (`Src/Model3/Real3D.cpp`) : culling bas 4 Mio, culling haut 1 Mio,
+**RAM de polygones 4 Mio**, RAM de textures 8 Mio, FIFO de textures 1 Mio.
+
+| memoire | taille | dernier mot employe | libre au-dessus |
+|---|---|---|---|
+| **RAM de polygones** | 4 Mio | `0x58FC5` | **2,6 Mio** |
+| culling bas | 4 Mio | `0x79797` | 2,1 Mio |
+| culling haut | 1 Mio | `0x4DF0` | 0,9 Mio |
+| RAM de textures | 8 Mio | `0x1FEFF7` | serre, voir plus bas |
+| VROM | 64 Mio | — | ~0 |
+| CROM banke | 64 Mio | — | **18,3 Mio**, dont 3,41 Mio d'un seul tenant |
+
+Donc le chemin est : **la geometrie va en RAM de polygones**, ses noeuds de
+culling en RAM de culling basse, et les octets source vivent dans le CROM
+banke, ou il reste 18,3 Mio. Le VROM n'est pas touche.
+
+### Ce qui reste serre
+
+La **RAM de textures**. Elle fait 8 Mio, 67 % de ses mots sont non nuls et le
+dernier employe est a `0x1FEFF7`, pres du sommet. Les sept textures du decor
+d'entrainement pesent 416 Kio en texels 16 bits — deux de 256x256 et cinq de
+128x128 — ce qui n'est pas enorme, mais la question n'est pas la capacite,
+c'est le **pavage** : il faut des tuiles libres dans la planche.
+
+Nuance qui joue en notre faveur, et qui n'est pas verifiee : les textures sont
+chargees par decor, pas une fois pour toutes. Si c'est le cas, le budget a
+tenir est celui d'un decor, et le decor d'entrainement est le plus leger des
+treize. A mesurer avant de s'en rejouir.
+
+---
+
+## Reste a faire
+
+### Le comportement du decor d'entrainement
+
+Trois points, mesures mais non traites, a reprendre quand la geometrie sera
+portee.
+
+**1. Les hitbox des murs.** Rien a extraire de la Dreamcast : le bloc `+0x20`
+de `TEST` est le bloc **par defaut**, partage par vingt et une des vingt-sept
+scenes des deux cotes. L'arcade le porte deja ; celui de son `TEST` est ce
+defaut dont une section a ete ecrasee par une rampe `0,01 ; 0,02 … 0,24`
+(416 octets sur 504 identiques au defaut). La correction est de recopier le
+bloc de `GREAT_BM` sur celui de `TEST` : 504 octets, meme endianness.
+
+*Prealable* : que ce bloc SOIT la collision reste non prouve. C'est une famille
+de triplets de plans normalises (±0,05, ±1,083, ±0,05). A trancher par la
+mesure en jeu avec `mem.py` — entrer dans un mur et regarder la position se
+faire ecreter — pas par la lecture.
+
+**2. La destruction des lasers avec les deflecteurs.**
+**3. La montee du ring, ou la descente du cylindre.**
+
+Les deux vivent dans la fonction de mise a jour du decor, champ `+0x14`. Celle
+de `TEST` est `0x8C048878`, la plus lourde des dix-sept : elle sauve `r8`-`r14`
+**et** `fr12`-`fr15`, lit un compteur en `0x8C1E6354`, teste le bit
+`0x04000000` de `[0x8C1F56FC]`, appelle `0x8C0B8640` qui rend un flottant, et
+le compare a une table de flottants en `0x8C048918`.
+
+Ce n'est pas de la donnee : c'est du SH-4 a **reimplementer** en PowerPC.
+L'arcade a le meme crochet — seize fonctions de decor au meme champ, le creneau
+de `TEST` a zero — donc la place est prete a la recevoir.
+
+**Ordre conseille** : ne pas bloquer le portage de la geometrie la-dessus. Le
+decor est jouable et correct avec la geometrie et le bloc par defaut ; les
+animations se branchent ensuite sur un seul pointeur.
 
 ---
 
