@@ -1768,6 +1768,51 @@ miroir. C'est là, dans `0x006300`-`0x007000`, qu'il faudra entrer pour qu'un
 décor nouveau soit atteint — ou bien, plus simplement, ajouter nos modèles aux
 tables et laisser le constructeur les référencer comme les autres.
 
+## Où on en est, au 21 octobre 2026
+
+Le décor d'entraînement de la Dreamcast **s'affiche** sur le Model 3 : 3 184
+polygones, 36 modèles, sol gris, faisceaux translucides, validé à l'écran. Mais
+c'est un **crochet** de l'émulateur qui l'affiche, pas le jeu.
+
+**Ce qui est acquis, avec ses preuves.**
+
+| quoi | où c'est écrit ici | la preuve |
+|---|---|---|
+| le format de ruban Dreamcast | « Le format de ruban, lu exactement » | 15 559 / 15 559 zones pavées |
+| la structure de groupe | idem | 6 388 groupes, forme sans exception |
+| la conversion Real3D | « La conversion au format Real3D » | relecture 3 184 / 3 184 au pas de quantification |
+| l'éclairage : il n'y en a pas | « L'éclairage vient de la donnée » | 374 016 sommets, aucune exception |
+| le chemin de chargement Real3D | « La routine qui recopie un modèle » | table A : 313 / 313 contiguïtés |
+| les blocs de nœuds | « Qui remplit la liste de nœuds » | 6 / 6 contiguïtés, 6 / 6 `destination / 4` |
+| la liste de culling | « La liste de culling » | les 3 pointeurs du viewport désignent les 3 autres enregistrements |
+
+**La moitié qui manque, et ce qu'elle demande.** Le jeu ne va pas chercher nos
+octets. Le relevé du chargement dit pourquoi c'est plus simple qu'on ne
+craignait : **tout est résident**. Les 5 297 modèles, leurs nœuds et la table
+qui dit où ils sont sont chargés une fois, au démarrage. Il n'y a donc aucun
+mécanisme à détourner, seulement à nourrir :
+
+1. émettre la géométrie **au format de la table A** — un modèle par groupe,
+   longueur en mots et adresse — au lieu d'un bloc unique à adresses figées ;
+2. leurs nœuds dans la table B, et un **septième bloc** au format des six
+   autres (deux fois le compte, les adresses, un enregistrement de liste) ;
+3. étendre la liste statique de `0x00082C00`.
+
+La place est repérée et au bon endroit : **2,14 Mio libres dans le CROM fixe**
+entre le dernier modèle résident (`0xFFBA5F18`) et la table A (`0xFFDCB000`) —
+la même région que les autres décors, sans banc à commuter. Le bloc écrit
+aujourd'hui en `0xFF498000` ne recouvre aucun modèle (zéro sur 5 298) mais il
+est du mauvais côté, dans la région des personnages.
+
+**Les trois autres fils ouverts.** La lumière des parties à ColType 2 et 3,
+qui n'est pas dans l'exécutable Dreamcast et vit en RAM — celle de l'arcade,
+elle, est mesurée. Les hitbox des lasers. Les deux animations du décor.
+
+**Pour relancer l'affichage** : l'arbre isolé `Desktopv2-recomp-scene` et son
+`VOIR LE DECOR CONVERTI.cmd`. Le port ne rend rien tant que sa fenêtre n'a pas
+le premier plan — c'est ce qui a fait croire plusieurs fois que le crochet ne
+se déclenchait pas.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
