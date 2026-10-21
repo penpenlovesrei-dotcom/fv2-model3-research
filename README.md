@@ -1667,6 +1667,56 @@ enregistrements sont recopiés à l'identique dans le culling bas, décalés de
 lui, est écrit ailleurs, image par image : c'est la liste d'affichage que le
 jeu construit en RAM.
 
+### Qui remplit la liste de nœuds : six blocs, au démarrage
+
+Le mot unique que la liste statique pose au mot `0x500` du culling haut n'est
+pas rempli image par image comme on le supposait. Les nœuds de **tous** les
+modèles sont chargés une fois, au démarrage, par un mécanisme à part.
+
+`0x0330D0(bloc, indice de base)` lit un bloc dont l'en-tête porte **deux fois
+le même compte** — et la fonction abandonne si les deux diffèrent, ce qui donne
+un contrôle gratuit sur tout décodage. Elle range ensuite `compte` valeurs de
+24 bits dans **une table en `0x3003CC`**, indexée par l'indice de modèle : c'est
+l'adresse, en mots de RAM de culling, où vivent les nœuds de ce modèle. C'est
+exactement la table que relit le chargeur de modèle `0x056814` pour savoir où
+poser les siens. Puis elle passe **le reste du bloc** à `0x330AC`, qui l'écrit
+comme une liste de culling.
+
+Les blocs sont désignés par une table d'offsets en **`0xFFF10000`**, relatifs à
+elle-même, terminée par `-1`, parcourue depuis `0x038C88`. Il y en a six :
+
+| bloc | adresse | indices de modèle | destination | taille |
+|---|---|---|---|---|
+| 0 | `0xFFF10064` | 0 – 1486 | `0x100040` → mot `0x40010` | 128 Kio |
+| 1 | `0xFFF315E0` | 1487 – 2584 | `0x120000` → mot `0x48000` | 541 Kio |
+| 2 | `0xFFFB9BF8` | 2585 – 4239 | `0x1A8000` → mot `0x6A000` | 110 Kio |
+| 3 | `0xFFFD6F2C` | 4240 – 4609 | `0x1C4000` → mot `0x71000` | 63 Kio |
+| 4 | `0xFFFE7024` | 4610 – 4846 | `0x1D4000` → mot `0x75000` | 40 Kio |
+| 5 | `0xFFFF1238` | 4847 – 5296 | `0x1E0000` → mot `0x78000` | 24 Kio |
+
+**Trois preuves, et aucune n'est un ajustement.** Les deux comptes de l'en-tête
+sont égaux dans les six blocs. Les blocs sont **contigus à l'octet près** : le
+`-1` qui termine la liste de l'un tombe quatre octets avant le début du
+suivant, six fois. Et dans chaque bloc, **la première adresse de la table vaut
+exactement `destination / 4`** — six sur six. Les indices couverts vont de 0 à
+5296, pour un compte de 5 298 en `0xFFDC5000`.
+
+Chaque bloc n'a qu'**un seul** enregistrement de liste : la forêt de nœuds du
+groupe part d'un bloc, d'un seul tenant. Dans les blocs 2 à 5 les adresses
+avancent de dix mots en dix mots — un nœud par modèle ; dans le bloc 0 elles
+avancent par multiples de dix, plusieurs nœuds par modèle.
+
+**Ce qu'il reste à trouver.** Tout est résident : les modèles, leurs nœuds, et
+la table qui dit où ils sont. Le décor n'est donc choisi qu'au tout dernier
+maillon — le contenu du mot `0x800500`, la tête de la liste de nœuds que le
+viewport désigne. C'est le seul endroit qui puisse encore varier.
+
+**Ce que ça donne pour l'intégration.** Il ne faut toucher à aucun de ces
+mécanismes : il faut les nourrir. Un septième bloc au même format — deux fois
+le compte, les adresses de nœuds, puis un enregistrement de liste —, des
+entrées dans les tables A et B pour la géométrie, et le décor devient un décor
+comme les autres.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
