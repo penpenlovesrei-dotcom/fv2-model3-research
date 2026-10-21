@@ -1612,6 +1612,61 @@ sur les 5 298 entrées, **zéro** recouvre ses 158 408 octets. Il tombe dans un
 trou de 2 071 616 octets du CROM banké. Mais il est du mauvais côté — c'est la
 région des personnages.
 
+### La liste de culling : neuf enregistrements, en 0xFFDF9800
+
+Le pointeur passé à `0x032F60` remonte à `0x03277C`, qui le reçoit en argument
+et l'envoie une fois au culling haut puis deux fois au bas. Son seul appelant
+lui passe une **constante** : `lis r3,-0x20 ; addi r3,r3,-0x6800`, soit
+**`0xFFDF9800`**, dans le CROM fixe, juste avant la table B.
+
+L'interpréteur lit ses deux champs d'en-tête en `lwbrx`, donc **à l'envers des
+octets**. Décodée ainsi, la liste tombe juste et se termine proprement sur `-1`
+en `0xFFDF9CD8` — 1 244 octets en tout :
+
+| destination | longueur | région | décalage effectif |
+|---|---|---|---|
+| `0x10` | 0x30 | 0x8E haut | mot 0 |
+| `0x410` | 0x50 | 0x8E haut | mot 0x100 |
+| `0x1410` | 0x01 | 0x8E haut | mot 0x500 |
+| `0x8010` | 0x0C | 0x8E haut | mot 0x2000 |
+| `0x80000` | 0x30 | 0x8C bas | mot 0x20000 |
+| `0x80400` | 0x50 | 0x8C bas | mot 0x20100 |
+| `0x81400` | 0x01 | 0x8C bas | mot 0x20500 |
+| `0x88000` | 0x0C | 0x8C bas | mot 0x22000 |
+| `0x100000` | 0x0A | 0x8C bas | mot 0x40000 |
+
+Le décalage effectif n'est pas la destination telle quelle : juste avant
+l'aiguillage, `addic. r31, r31, -0x10` **retranche 0x10** sur le chemin du
+culling haut. Les adresses du Real3D étant en mots, on obtient 0, 0x100, 0x500
+et 0x2000.
+
+**La preuve que ce décodage est le bon** : le premier enregistrement est un
+viewport, et ses propres pointeurs désignent les trois autres.
+
+    mot 0x16 = 0x00802000   la table de matrices  -> l'enregistrement de 0x0C mots
+    mot 0x17 = 0x00800100   la table de LOD       -> celui de 0x50 mots
+    mot 0x02 = 0x04800500   le premier noeud      -> celui de 0x01 mot
+
+Trois sur trois. Et le reste du viewport se lit au mot près dans la forme qu'on
+avait reconstruite : `0x01` vaut `0x01000000` (pas de viewport suivant), `0x0A`
+et `0x0B` valent 0,5, et `0x24` vaut `0x00004C00`, soit une ambiante de 76/255
+= **0,298**.
+
+**Le soleil de la borne.** Les mots `0x04`-`0x06` valent
+**(0, −0,894427, 0,447214)** — un vecteur unitaire, −2/√5 et 1/√5 — et le mot
+`0x07`, son intensité, vaut **0,600000**. C'est la lumière de l'arcade, mesurée
+et non devinée. Elle ne remplace pas celle de la Dreamcast, qu'on n'a toujours
+pas, mais elle donne un éclairage juste pour la borne.
+
+**Ce que la liste n'est pas.** Elle est statique et unique, comme la liste de
+modèles : elle ne décrit aucun décor en particulier. Elle pose le **squelette**
+de la scène — le viewport, la table de LOD, la table de matrices — et un unique
+mot à l'endroit où commence la liste de nœuds. Les quatre premiers
+enregistrements sont recopiés à l'identique dans le culling bas, décalés de
+0x20000 mots : c'est le **ping-pong** entre les deux moitiés. Le contenu réel,
+lui, est écrit ailleurs, image par image : c'est la liste d'affichage que le
+jeu construit en RAM.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
