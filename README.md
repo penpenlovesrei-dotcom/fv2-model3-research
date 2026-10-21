@@ -1563,6 +1563,55 @@ nœuds dans la table B — et non comme un bloc unique. La place est là : les
 modèles d'origine s'arrêtent à `0xFF3070C0` et notre bloc est écrit en
 `0xFF498000`.
 
+### La liste d'indices de modèles : il n'y en a qu'une, et elle est statique
+
+La boucle qui appelle `0x056814` lit des indices sur 16 bits, terminés par une
+valeur négative. On a cherché une liste par décor. **Il n'y en a pas**, et
+c'est le résultat : trois fonctions seulement appellent le chargeur de modèle.
+
+    0x0567AC(liste)   met le curseur de RAM de polygones a 0x10000, puis charge
+    0x056CCC(liste)   met le curseur a 0, puis charge
+    0x056B6x          charge TOUT : il lit le compte en 0xFFDC5000 (5 298) et
+                      boucle sur les indices, en sautant les longueurs nulles
+
+`0x0567AC` n'a qu'un appelant, et il lui passe une constante : **`0x00082C00`**,
+en RAM, c'est-à-dire dans l'image du programme. Rien n'écrit à cette adresse —
+un seul site du programme la compose, celui de l'appel. La liste est donc
+**statique** : 450 indices, de 4848 à 5297, soit exactement les derniers de la
+table (le compte vaut 5 298). Un balayage de toute l'image à la recherche
+d'autres suites d'indices valides terminées par un négatif n'en trouve aucune
+autre.
+
+**Ce que la mesure donne alors**, en croisant la table A :
+
+| modèles | où, dans le CROM | taille | chargés par | curseur |
+|---|---|---|---|---|
+| 4848-5297 (450) | **fixe**, `0xFFA82000`-`0xFFBA5F18` | 1,14 Mio | `0x0567AC` | mot `0x10000` |
+| 0-4847 (525 non vides) | **banké**, `0xFF002000`-`0xFF51FEF4` | 5,1 Mio | `0x056CCC` | mot 0, fenêtre de 256 Kio |
+
+Les 450 tiennent largement : 1,14 Mio dans une RAM de polygones de 4 Mio, et il
+reste 2,61 Mio après eux. Le plus gros des autres fait 38 Kio, et leur curseur
+part de zéro avec 256 Kio devant lui.
+
+**La conclusion.** Le décor ne choisit pas ses modèles : **ils sont tous
+résidents**, chargés une fois pour toutes, et le banké ne sert qu'aux
+personnages, échangés un par un. La sélection par décor ne se fait donc pas
+ici — elle se fait plus haut, dans la **liste de culling** que lit `0x032F60`,
+dont les nœuds désignent quels modèles l'arbre atteint.
+
+**Ce qu'il faut faire, du coup.** Pas ajouter une liste : ajouter des entrées
+de table. Poser la géométrie du décor d'entraînement comme des modèles —
+longueur et adresse dans la table A, nœuds dans la table B —, étendre la liste
+statique de `0x00082C00`, et écrire la liste de culling du décor. La place est
+là, et au bon endroit : **2,14 Mio libres dans le CROM fixe** entre le dernier
+modèle résident (`0xFFBA5F18`) et la table A (`0xFFDCB000`), c'est-à-dire dans
+la même région que les autres décors, sans banc à commuter.
+
+Au passage, le bloc écrit aujourd'hui en `0xFF498000` ne mord sur aucun modèle :
+sur les 5 298 entrées, **zéro** recouvre ses 158 408 octets. Il tombe dans un
+trou de 2 071 616 octets du CROM banké. Mais il est du mauvais côté — c'est la
+région des personnages.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
