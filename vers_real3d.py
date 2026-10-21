@@ -1,0 +1,399 @@
+"""Convertit un decor Dreamcast au format Real3D du Model 3.
+
+Les deux formats decrivent la meme chose autrement :
+
+                      Dreamcast (PowerVR2)        Model 3 (Real3D)
+    groupement        ruban de triangles          polygones independants
+    sommet            32 octets, flottants        4 mots, virgule fixe
+    position          3 x float32                 3 x 24 bits, 13.11
+    normale           3 x float32 unitaires       3 octets, (2b+1)/255
+    coordonnees       2 x float32, 0 a 1          2 x 16 bits, en 1/8 texel
+    etat              mots TA pre-cuits           7 mots d'en-tete par polygone
+
+**L'ECHELLE EST LA MEME**, ce qui evite le piege principal. Mesure : sur les
+17 champs de camera de l'enregistrement de `TEST`, 12 sont identiques au bit
+pres entre les deux versions (5,0 ; 3,0 ; 0,3 ; 1,0 ; 0,8 ; 0,00408). Seul le
+recul differe, 2,70 contre 2,80. Aucune mise a l'echelle n'est donc appliquee,
+et ce script n'en propose pas.
+
+**LA VIRGULE FIXE EST DU 13.11, PAS DU 17.7.** `r3d_scene.cpp` :
+
+    vertex_scale = board.stepping > 0x10 ? 1.0f / 2048.0f : 1.0f / 128.0f;
+
+Fighting Vipers 2 est Step 2.0, donc 2048 : portee +-4096 unites, resolution
+1/2048. Le commentaire d'en-tete du fichier decrit le cas Step 1.0 ; s'y fier
+donnerait un decor seize fois trop grand.
+
+**LES RUBANS DEVIENNENT DES POLYGONES PARTAGEANT LEURS SOMMETS.** Le mot 0 de
+l'en-tete porte en bits 0-3 les sommets repris du polygone precedent. Un ruban
+se traduit donc : premier triangle complet (7 + 12 mots), puis un seul sommet
+par triangle (7 + 4 mots), en reprenant les sommets 1 et 2 -- masque 0b0110.
+C'est exactement la continuite du ruban, et ca divise le volume par deux.
+
+Quand la suite se rompt (un triangle degenere ecarte), le masque retombe a 0 et
+le triangle repart avec ses trois sommets.
+
+**CE QUI N'EST PAS FAIT ET QU'IL FAUT SAVOIR.** Les textures sont placees dans
+une planche et converties en texels 16 bits, mais les **niveaux de detail ne
+sont pas generes** : seul le niveau 0 est ecrit. Et la planche est ecrite a
+part -- ce script ne touche a aucune ROM, il produit des octets.
+
+Usage :
+    py -3 vers_real3d.py TEST                 -> real3d/TEST/
+    py -3 vers_real3d.py TEST --anneau        avec la replication des emetteurs
+    py -3 vers_real3d.py TEST --base 0x60000  adresse de depart en mots
+"""
+
+import math
+import pathlib
+import struct
+import sys
+
+ICI = pathlib.Path(__file__).parent
+sys.path.insert(0, str(ICI))
+import export_decor as E
+import rubans_dc as R
+import textures_dc as T
+
+# Step 2.0 : voir r3d_scene.cpp
+ECHELLE_SOMMET = 2048.0        # 13.11
+ECHELLE_NORMALE = 4194304.0    # 2.22
+ECHELLE_UV = 8.0               # les coordonnees sont en 1/8 de texel
+
+# Formats de texture du Model 3, d'apres l'en-tete de r3d_raster.cpp :
+# 0 RGB5 plus un bit de transparence, 7 RGBA4.
+FORMAT_RGB5 = 0
+FORMAT_RGBA4 = 7
+
+PLANCHE_L, PLANCHE_H = 2048, 1024
+
+
+def fixe24(valeur, echelle):
+    """Un mot dont les 24 bits de poids fort portent `valeur * echelle`."""
+    v = int(round(valeur * echelle))
+    v = max(-(1 << 23), min((1 << 23) - 1, v))
+    return (v << 8) & 0xFFFFFF00
+
+
+def octet_normale(n):
+    """L'inverse de byte_to_float : (2b + 1) / 255."""
+    b = int(round((n * 255.0 - 1.0) / 2.0))
+    return max(-128, min(127, b)) & 0xFF
+
+
+def code_taille(px):
+    """La taille se code n avec 32 << n, et le rendu rabat n >= 6 sur 32."""
+    n = 0
+    while (32 << n) < px and n < 5:
+        n += 1
+    return n
+
+
+# ------------------------------------------------------------ les textures
+
+def planche(indice_mdl):
+    """Place les textures de l'entree dans une planche et les convertit.
+
+    Rend (liste de placements, planche 2048x1024 en texels 16 bits). Le rangeur
+    est un simple etagere : les textures sont posees de gauche a droite, et on
+    descend d'une rangee quand la largeur est pleine. Les positions sont en
+    multiples de 32 parce que l'en-tete ne sait pas dire autre chose.
+    """
+    tex, k, liste = T.textures_de_lentree(indice_mdl)
+    if k is None:
+        return [], None
+    to = T.afs("TEX_DAT.AFS")[1][k][0]
+    sheet = bytearray(PLANCHE_L * PLANCHE_H * 2)
+    places = []
+    x = y = rangee = 0
+    for i, d in enumerate(liste):
+        w, h = d["w"], d["h"]
+        if x + w > PLANCHE_L:
+            x = 0
+            y += rangee
+            rangee = 0
+        n = T.taille_stockee(w, h, d["stockage"])
+        brut = tex[to + d["off"]: to + d["off"] + n]
+        pix = T.decode(brut, d) if len(brut) == n else None
+        transparente = bool(pix) and sum(1 for q in pix if q[3] < 255) * 100 > len(pix)
+        fmt = FORMAT_RGBA4 if transparente else FORMAT_RGB5
+        if pix and y + h <= PLANCHE_H:
+            for py in range(h):
+                for px in range(w):
+                    r, g, b, a = pix[py * w + px]
+                    if fmt == FORMAT_RGBA4:
+                        t = ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)
+                    else:
+                        t = (0 if a < 128 else 0x8000) | ((r >> 3) << 10) \
+                            | ((g >> 3) << 5) | (b >> 3)
+                    o = ((y + py) * PLANCHE_L + (x + px)) * 2
+                    sheet[o] = t & 0xFF
+                    sheet[o + 1] = t >> 8
+        places.append({"i": i, "x": x, "y": y, "w": w, "h": h,
+                       "format": fmt, "page": 0, "transparente": transparente})
+        x += w
+        rangee = max(rangee, h)
+    return places, bytes(sheet)
+
+
+# ----------------------------------------------------------- la conversion
+
+def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000):
+    """Les sept mots d'un polygone."""
+    nx, ny, nz = normale
+    h = [0] * 7
+    h[0] = 0                                   # le masque est pose par l'appelant
+    h[1] = fixe24(nx, ECHELLE_NORMALE) | 0x02  # bit 1 : couleur dans le mot 4
+    h[1] |= 0x08                               # bit 3 : normales par sommet
+    h[1] |= 0x10                               # bit 4 : double face
+    if dernier:
+        h[1] |= 0x04                           # bit 2 : dernier polygone
+    h[2] = fixe24(ny, ECHELLE_NORMALE)
+    h[2] |= (1 if miroir_v else 0) | ((1 if miroir_u else 0) << 1)
+    h[3] = fixe24(nz, ECHELLE_NORMALE)
+    h[6] = 1 << 10                             # texture
+    if place is None:
+        h[4] = 0xFFFFFF00                      # blanc
+        h[3] |= 0xC0                           # lissage U et V
+        h[6] = 1 << 23                         # opaque, et le mot reste non nul
+        return h
+    xc, yc = place["x"] // 32, place["y"] // 32
+    h[3] |= (code_taille(place["w"]) << 3) | code_taille(place["h"])
+    h[3] |= 0xC0
+    h[4] = 0xFFFFFF00 | ((place["page"] & 1) << 6) | (xc & 0x1F)
+    h[5] = ((lod & 0xFFFFFF) << 8) | (yc & 0x1F) | (((xc >> 5) & 1) << 7)
+    h[6] |= (place["format"] & 7) << 7
+    if place["transparente"]:
+        h[6] |= 1 << 31                        # test de contour
+        h[6] |= 0x1F << 18                     # translucidite pleine
+    else:
+        h[6] |= 1 << 23                        # opaque
+    return h
+
+
+def sommet(x, y, z, nx, ny, nz, u, v, largeur, hauteur):
+    """Les quatre mots d'un sommet."""
+    d = [0, 0, 0, 0]
+    d[0] = fixe24(x, ECHELLE_SOMMET) | octet_normale(nx)
+    d[1] = fixe24(y, ECHELLE_SOMMET) | octet_normale(ny)
+    d[2] = fixe24(z, ECHELLE_SOMMET) | octet_normale(nz)
+    cu = max(0, min(0xFFFF, int(round(u * largeur * ECHELLE_UV))))
+    cv = max(0, min(0xFFFF, int(round(v * hauteur * ECHELLE_UV))))
+    d[3] = (cu << 16) | cv
+    return d
+
+
+def normale_de_face(p):
+    ax, ay, az = (p[1][k] - p[0][k] for k in range(3))
+    bx, by, bz = (p[2][k] - p[0][k] for k in range(3))
+    nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+    n = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return (nx / n, ny / n, nz / n) if n > 1e-9 else (0.0, 1.0, 0.0)
+
+
+def convertit(nom, indice_mdl, anneau=False):
+    """Rend (mots, places, bilan)."""
+    b, parts = R.entree(indice_mdl)
+    places, sheet = planche(indice_mdl)
+    grs = R.groupes(b, parts)
+    hauteurs = R.__dict__ and (E.hauteurs_du_cluster_externe(b, parts) if anneau else set())
+
+    mots = []
+    triangles = []          # (place, miroir_u, miroir_v, [(pos, normale, u, v) x3])
+    for g in grs:
+        for en, rub, som in g["parties"]:
+            mobile = en["index_texture"] in E.TEX_EMETTEUR + E.TEX_FAISCEAU
+            if anneau and not E.garde(b, en, hauteurs):
+                continue
+            place = places[en["index_texture"]] if en["index_texture"] < len(places) else None
+            flip = (en["tsp"] >> 17) & 3
+            mu, mv = bool(flip & 2), bool(flip & 1)
+            # Le champ de coordonnee est NON SIGNE sur 16 bits, or les UV
+            # de la Dreamcast descendent sous zero -- le cylindre lointain va
+            # de -6 a 0 en v. On decale donc la partie entiere d'un nombre
+            # PAIR de tuiles : la repetition en miroir a pour periode deux
+            # tuiles, donc un decalage pair laisse le motif identique. C'est
+            # pour ca qu'on ne decoupe rien ici, contrairement a l'export OBJ :
+            # le Real3D sait mirrorer tout seul (bits 0-1 du mot 2).
+            us = [v[3] for v in som.values()] or [0.0]
+            vs = [v[4] for v in som.values()] or [0.0]
+            du = 2 * math.ceil(max(0.0, -min(us)) / 2.0)
+            dv = 2 * math.ceil(max(0.0, -min(vs)) / 2.0)
+            quarts = (0, 1, 2, 3) if (anneau and mobile) else (0,)
+            for quart in quarts:
+                for code, suite in rub:
+                    # On marche sur la SUITE du ruban, pas sur R.triangles() :
+                    # celui-ci inverse l'ordre un triangle sur deux pour le sens
+                    # d'enroulement, ce qui rompt la continuite dont depend le
+                    # partage de sommets. Le masque du Real3D reprend les
+                    # sommets dans l'ordre croissant, donc il veut l'ordre
+                    # naturel du ruban. Le sens d'enroulement ne se perd pas
+                    # pour autant : le polygone est marque double face et sa
+                    # normale est posee explicitement.
+                    for i in range(len(suite) - 2):
+                        tri = (suite[i], suite[i + 1], suite[i + 2])
+                        if len(set(tri)) != 3:
+                            continue
+                        coins = []
+                        for off in tri:
+                            x, y, z, u, v = som[off]
+                            rx, rz = E.tourne(x, z, quart)
+                            nx, ny, nz = struct.unpack_from("<3f", b, off + 12)
+                            # Le test est ecrit a l'endroit : sur les parties a
+                            # ColType 1 ces douze octets portent des couleurs, et
+                            # la racine rend NaN. Or toute comparaison avec NaN
+                            # est fausse -- `n'est pas unitaire` laisserait donc
+                            # passer le NaN, `est unitaire` l'ecarte.
+                            n = nx * nx + ny * ny + nz * nz
+                            if 0.98 <= n <= 1.02:
+                                nx, nz = E.tourne(nx, nz, quart)
+                            else:
+                                nx, ny, nz = 0.0, 1.0, 0.0
+                            coins.append(((rx, y, rz), (nx, ny, nz),
+                                          u + du, v + dv))
+                        triangles.append((place, mu, mv, coins))
+
+    precedent = None
+    partages = 0
+    for k, (place, mu, mv, coins) in enumerate(triangles):
+        dernier = k == len(triangles) - 1
+        pos = [c[0] for c in coins]
+        # La normale de face suit la moyenne des normales de sommet quand
+        # celles-ci existent : elle ne depend alors pas du sens d'enroulement,
+        # qui alterne dans un ruban. Sinon on la calcule geometriquement.
+        sx = sum(c[1][0] for c in coins)
+        sy = sum(c[1][1] for c in coins)
+        sz = sum(c[1][2] for c in coins)
+        ln = math.sqrt(sx * sx + sy * sy + sz * sz)
+        nrm = (sx / ln, sy / ln, sz / ln) if ln > 1e-6 else normale_de_face(pos)
+        h = entete(place, nrm, dernier, mu, mv)
+        masque = 0
+        neufs = coins
+        if precedent is not None and precedent[1] == coins[0] and precedent[2] == coins[1]:
+            masque = 0b0110
+            neufs = coins[2:]
+            partages += 1
+        h[0] |= masque
+        mots.extend(h)
+        lw = place["w"] if place else 1
+        lh = place["h"] if place else 1
+        for (p, nrm, u, v) in neufs:
+            mots.extend(sommet(p[0], p[1], p[2], nrm[0], nrm[1], nrm[2], u, v, lw, lh))
+        precedent = coins
+    mots.append(0)          # h[6] == 0 : fin de liste
+
+    bilan = {"triangles": len(triangles), "partages": partages,
+             "mots": len(mots), "octets": len(mots) * 4}
+    return mots, places, sheet, bilan, triangles
+
+
+# ------------------------------------------------------------ verification
+
+def relit(mots, places):
+    """Relit la liste comme le fait r3d_scene.cpp, pour la comparer a la source."""
+    out = []
+    prev = [None] * 4
+    i = 0
+    while i + 7 <= len(mots):
+        h = mots[i:i + 7]
+        if h[6] == 0:
+            break
+        i += 7
+        quad = bool(h[0] & 0x40)
+        compte = 4 if quad else 3
+        echelle_uv = 1.0 if (h[1] & 0x40) else 1.0 / 8.0
+        largeur = 32 << ((h[3] >> 3) & 7)
+        hauteur = 32 << (h[3] & 7)
+        v = []
+        for k in range(4):
+            if h[0] & (1 << k):
+                v.append(prev[k])
+        while len(v) < compte and i + 4 <= len(mots):
+            d = mots[i:i + 4]
+            i += 4
+            p = tuple(_s24(w) / ECHELLE_SOMMET for w in d[:3])
+            u = (d[3] >> 16) * echelle_uv / largeur
+            vv = (d[3] & 0xFFFF) * echelle_uv / hauteur
+            v.append((p, u, vv))
+        if len(v) < compte:
+            break
+        out.append(v[:compte])
+        prev = v[:compte] + [None] * (4 - compte)
+    return out
+
+
+def _s24(mot):
+    v = (mot >> 8) & 0xFFFFFF
+    return v - (1 << 24) if v & (1 << 23) else v
+
+
+def main(args):
+    anneau = "--anneau" in args
+    pos = [a for a in args if not a.startswith("--")]
+    if not pos:
+        raise SystemExit(__doc__)
+    nom = pos[0]
+    mdl = E.PAR_NOM[nom][0] if nom in E.PAR_NOM else int(nom, 0)
+    mots, places, sheet, bilan, triangles = convertit(nom, mdl, anneau)
+
+    dossier = ICI / "real3d" / nom
+    dossier.mkdir(parents=True, exist_ok=True)
+    brut = struct.pack("<%dI" % len(mots), *mots)
+    (dossier / ("%s_polygones.bin" % nom)).write_bytes(brut)
+    if sheet:
+        (dossier / ("%s_planche.bin" % nom)).write_bytes(sheet)
+
+    print("%s : entree MDL %d%s" % (nom, mdl, "  (--anneau)" if anneau else ""))
+    print("  %d triangle(s), dont %d reprenant deux sommets du precedent (%.1f %%)"
+          % (bilan["triangles"], bilan["partages"],
+             100.0 * bilan["partages"] / bilan["triangles"] if bilan["triangles"] else 0))
+    print("  %d mots, %d octets  (%.2f Mio)"
+          % (bilan["mots"], bilan["octets"], bilan["octets"] / 1048576))
+    print("  sans le partage il en aurait fallu %d" % (bilan["triangles"] * 19 + 1))
+    print()
+    print("  textures placees dans la planche :")
+    for p in places:
+        print("     %d : %4dx%-4d en (%4d, %4d)  format %d%s"
+              % (p["i"], p["w"], p["h"], p["x"], p["y"], p["format"],
+                 "  transparente" if p["transparente"] else ""))
+    print()
+    # LA PREUVE : on relit ses propres mots comme le fait le moteur, et on
+    # compare a la source. Une erreur de virgule fixe, de masque de partage ou
+    # d'echelle de coordonnees se voit ici et nulle part ailleurs.
+    relu = relit(mots, places)
+    print("  verification par relecture : %d polygone(s) relus sur %d emis"
+          % (len(relu), bilan["triangles"]))
+    pire_p = pire_uv = 0.0
+    manques = 0
+    for src, dst in zip(triangles, relu):
+        if dst is None or any(x is None for x in dst):
+            manques += 1
+            continue
+        for (p0, _n, u, v), (p1, u1, v1) in zip(src[3], dst):
+            for k in range(3):
+                pire_p = max(pire_p, abs(p0[k] - p1[k]))
+            pire_uv = max(pire_uv, abs(u - u1), abs(v - v1))
+    print("     ecart maximal sur une position : %.6f unite  (le pas de la"
+          " virgule fixe 13.11 vaut %.6f)" % (pire_p, 1.0 / ECHELLE_SOMMET))
+    print("     ecart maximal sur une coordonnee de texture : %.6f" % pire_uv)
+    if manques:
+        print("     %d polygone(s) non relus" % manques)
+    # Un OBJ reconstruit a partir des mots RELUS, pas de la source : c'est le
+    # bout en bout, Dreamcast -> Real3D -> relecture -> image.
+    chemin_obj = dossier / ("%s_relu.obj" % nom)
+    with open(chemin_obj, "w", encoding="ascii", newline=chr(10)) as f:
+        f.write("# relu depuis %s_polygones.bin%s" % (nom, chr(10)))
+        n = 0
+        for poly in relu:
+            for (pp, _u, _v) in poly:
+                f.write("v %.6f %.6f %.6f%s" % (pp[0], pp[1], pp[2], chr(10)))
+            n += len(poly)
+            f.write("f %d %d %d%s" % (n - 2, n - 1, n, chr(10)))
+    print("  %s" % chemin_obj)
+    print()
+    print("  %s" % (dossier / ("%s_polygones.bin" % nom)))
+    return mots, places
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

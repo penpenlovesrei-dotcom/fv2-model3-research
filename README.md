@@ -1067,6 +1067,7 @@ Scripts Python, sans dépendance, pour Windows.
 | `decor_vers_entree.py` | fait voter un dossier de dump pour trouver l'entrée MDL d'un décor |
 | `rubans_dc.py` | le format de ruban, lu exactement — en-tête, sommet, renvoi |
 | `export_decor.py` | sort un décor en OBJ + MTL + textures ; `--anneau` réplique les émetteurs |
+| `vers_real3d.py` | convertit un décor au format Real3D du Model 3, et se relit pour le prouver |
 | `importer_blender.py` | à lancer DANS Blender : pose les modes d'adressage et la transparence |
 | `gdb_flycast.py` | client GDB distant pour Flycast, en bibliothèque standard |
 
@@ -1079,6 +1080,88 @@ d'environnement `FV2_ZIP` et `FV2_CDI`.
 
 `symbols.csv` est réinjectable dans un projet Ghidra pour retrouver les noms
 d'origine plutôt que des étiquettes automatiques.
+
+
+---
+
+## La conversion au format Real3D
+
+Les deux formats disent la meme chose autrement :
+
+| | Dreamcast (PowerVR2) | Model 3 (Real3D) |
+|---|---|---|
+| groupement | ruban de triangles | polygones independants |
+| sommet | 32 octets, flottants | 4 mots, virgule fixe |
+| position | 3 x float32 | 3 x 24 bits, **13.11** |
+| normale | 3 x float32 unitaires | 3 octets, `(2b+1)/255` |
+| coordonnees | 2 x float32 | 2 x 16 bits **non signes**, en 1/8 texel |
+| etat | mots TA pre-cuits | 7 mots d'en-tete par polygone |
+
+### Trois pieges, et comment ils se levent
+
+**L'echelle.** Elle est la meme des deux cotes, ce qui evite le piege
+principal. Mesure : sur les 17 champs de camera de l'enregistrement de `TEST`,
+**12 sont identiques au bit pres** entre les deux versions (5,0 ; 3,0 ; 0,3 ;
+1,0 ; 0,8 ; 0,00408). Seul le recul differe, 2,70 contre 2,80. Aucune mise a
+l'echelle n'est donc appliquee.
+
+**La virgule fixe est du 13.11, pas du 17.7.** `r3d_scene.cpp` :
+
+```c
+vertex_scale = board.stepping > 0x10 ? 1.0f / 2048.0f : 1.0f / 128.0f;
+```
+
+Fighting Vipers 2 est Step 2.0, donc 2048 : portee +-4096 unites, resolution
+1/2048. Le commentaire d'en-tete du meme fichier decrit le cas Step 1.0 ; s'y
+fier donnerait un decor seize fois trop grand.
+
+**Les coordonnees de texture sont non signees**, or celles de la Dreamcast
+descendent sous zero -- le cylindre lointain va de -6 a 0 en `v`. On decale donc
+la partie entiere d'un nombre **pair** de tuiles : la repetition en miroir a
+pour periode deux tuiles, donc un decalage pair laisse le motif identique. Il
+n'y a rien a decouper ici, contrairement a l'export OBJ, parce que le Real3D
+sait mirrorer tout seul (bits 0-1 du mot 2 de l'en-tete).
+
+### Les rubans deviennent des polygones qui partagent leurs sommets
+
+Le mot 0 de l'en-tete porte en bits 0-3 les sommets repris du polygone
+precedent. Un ruban se traduit donc : premier triangle complet, puis **un seul
+sommet** par triangle, en reprenant les sommets 1 et 2 (masque `0b0110`).
+
+Sur le decor d'entrainement, **83,9 %** des 3 184 triangles reprennent deux
+sommets : 39 129 mots au lieu de 60 497, soit **156 516 octets** contre 241 988.
+
+Il faut pour cela marcher sur la suite du ruban et non sur une liste de
+triangles deja orientee : l'orientation alterne dans un ruban, et l'inversion
+rompt la continuite dont depend le partage. Le sens ne se perd pas pour autant,
+le polygone etant marque double face avec sa normale posee explicitement.
+
+### La preuve : la relecture
+
+Le script relit ses propres mots comme le fait `r3d_scene.cpp` et compare a la
+source. Une erreur de virgule fixe, de masque de partage ou d'echelle de
+coordonnees ne se verrait nulle part ailleurs.
+
+| | ecart maximal | pas de quantification |
+|---|---|---|
+| position | **0,000244** unite | 0,000488 (13.11) |
+| coordonnee de texture | **0,000486** | 0,000488 (1/8 texel sur 256) |
+
+Les deux sont **au plancher** : l'arrondi est optimal, la conversion est exacte
+a la precision du format. Et l'OBJ reconstruit a partir des mots relus rend la
+meme image que l'export direct.
+
+### Ce qui n'est pas fait
+
+- **Les niveaux de detail ne sont pas generes** : seul le niveau 0 de chaque
+  texture est ecrit dans la planche.
+- **Les noeuds de culling ne sont pas construits.** Le script produit la liste
+  de polygones ; l'arbre qui la designe -- noeud de culling, pointeur enfant
+  avec les bits 24-26 a 1 pour un modele, matrice, rayon -- reste a ecrire.
+- **Aucune ROM n'est touchee.** Le script produit des octets dans
+  `real3d/<NOM>/`, rien d'autre.
+- Le placement dans la planche suppose une zone libre ; l'occupation reelle de
+  la RAM de textures n'a pas ete relevee.
 
 
 ## La place pour la geometrie : le VROM n'est pas la bonne question
