@@ -68,6 +68,57 @@ FORMAT_RGBA4 = 7
 PLANCHE_L, PLANCHE_H = 2048, 1024
 
 
+def float16(v):
+    """Le flottant 16 bits du Real3D, tel que le decode r3d_scene.cpp."""
+    a = (v << 15) & 0xFFFFFFFF
+    e = (a & 0x7E000000) >> 25
+    e += 127 if e <= 31 else 127 - 64
+    bits = (a & 0x80000000) | (e << 23) | ((a & 0x1FFFFFF) >> 2)
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def vers_float16(f):
+    """L'inverse. Verifie contre le decodeur : 0,2051 rend 0xF690, qui est
+    exactement la valeur lue dans les noeuds du jeu."""
+    if f <= 0:
+        return 0
+    bits = struct.unpack("<I", struct.pack("<f", float(f)))[0]
+    E, m = (bits >> 23) & 0xFF, bits & 0x7FFFFF
+    if E >= 127:
+        e = E - 127
+    elif E >= 95:
+        e = E - 63
+    else:
+        return 0
+    if e > 63:
+        e, m = 63, 0x7FFFFF
+    return ((e & 0x3F) << 10) | ((m >> 13) & 0x3FF)
+
+
+def noeud(enfant_mots, frere_mots, rayon, dernier):
+    """Les dix mots d'un noeud de culling, pour le Step 2.0.
+
+    `node_shift = board.stepping > 0x10 ? 2 : 0` : un noeud fait DIX mots sur
+    Step 2.0, pas huit. Les deux mots supplementaires sont en 1 et 2, et le
+    reste glisse d'autant.
+
+    La forme est celle que le jeu emploie, relevee dans la RAM de culling
+    d'une sauvegarde d'etat : mot 0 a `0x12`, soit le type 2 plus le bit 4 qui
+    met une TRANSLATION dans les mots 4 a 6 au lieu d'une matrice. La
+    translation est nulle ici : la geometrie est deja en coordonnees du monde.
+
+    Le rayon est donc compte depuis l'ORIGINE et non depuis le centre du
+    groupe -- c'est conservateur, pas optimal, mais juste.
+    """
+    n = [0] * 10
+    n[0] = 0x12
+    n[7] = (enfant_mots & 0xFFFFFF) | (1 << 24)   # bits 24-26 = 1 : un modele
+    n[8] = 0x01000000 if dernier else (frere_mots & 0xFFFFFF)
+    r = vers_float16(rayon)
+    n[9] = (r << 16) | r
+    return n
+
+
 def fixe24(valeur, echelle):
     """Un mot dont les 24 bits de poids fort portent `valeur * echelle`."""
     v = int(round(valeur * echelle))
@@ -251,49 +302,68 @@ def convertit(nom, indice_mdl, anneau=False):
                                 nx, ny, nz = 0.0, 1.0, 0.0
                             coins.append(((rx, y, rz), (nx, ny, nz),
                                           u + du, v + dv))
-                        triangles.append((place, mu, mv, coins))
+                        triangles.append((place, mu, mv, coins,
+                                          (grs.index(g), quart)))
 
-    precedent = None
+    # UNE LISTE DE POLYGONES PAR GROUPE. Le groupe est l'objet du format
+    # Dreamcast (voir rubans_dc.groupes) et devient ici l'unite que designe un
+    # noeud de culling. Chaque liste finit par un mot nul : r3d_scene.cpp
+    # s'arrete sur `h[6] == 0`.
+    par_groupe = {}
+    for t in triangles:
+        par_groupe.setdefault(t[4], []).append(t)
+
+    mots = []
+    listes = []             # (offset en mots depuis base_poly, rayon, nb triangles)
     partages = 0
-    for k, (place, mu, mv, coins) in enumerate(triangles):
-        dernier = k == len(triangles) - 1
-        pos = [c[0] for c in coins]
-        # La normale de face suit la moyenne des normales de sommet quand
-        # celles-ci existent : elle ne depend alors pas du sens d'enroulement,
-        # qui alterne dans un ruban. Sinon on la calcule geometriquement.
-        sx = sum(c[1][0] for c in coins)
-        sy = sum(c[1][1] for c in coins)
-        sz = sum(c[1][2] for c in coins)
-        ln = math.sqrt(sx * sx + sy * sy + sz * sz)
-        nrm = (sx / ln, sy / ln, sz / ln) if ln > 1e-6 else normale_de_face(pos)
-        h = entete(place, nrm, dernier, mu, mv)
-        masque = 0
-        neufs = coins
-        if precedent is not None and precedent[1] == coins[0] and precedent[2] == coins[1]:
-            masque = 0b0110
-            neufs = coins[2:]
-            partages += 1
-        h[0] |= masque
-        mots.extend(h)
-        lw = place["w"] if place else 1
-        lh = place["h"] if place else 1
-        for (p, nrm, u, v) in neufs:
-            mots.extend(sommet(p[0], p[1], p[2], nrm[0], nrm[1], nrm[2], u, v, lw, lh))
-        precedent = coins
-    mots.append(0)          # h[6] == 0 : fin de liste
+    for cle in sorted(par_groupe):
+        debut = len(mots)
+        precedent = None
+        lot = par_groupe[cle]
+        rayon = 0.0
+        for k, (place, mu, mv, coins, _c) in enumerate(lot):
+            dernier = k == len(lot) - 1
+            pos = [c[0] for c in coins]
+            for p in pos:
+                rayon = max(rayon, math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]))
+            sx = sum(c[1][0] for c in coins)
+            sy = sum(c[1][1] for c in coins)
+            sz = sum(c[1][2] for c in coins)
+            ln = math.sqrt(sx * sx + sy * sy + sz * sz)
+            nrm = (sx / ln, sy / ln, sz / ln) if ln > 1e-6 else normale_de_face(pos)
+            h = entete(place, nrm, dernier, mu, mv)
+            neufs = coins
+            if precedent is not None and precedent[1] == coins[0] and precedent[2] == coins[1]:
+                h[0] |= 0b0110
+                neufs = coins[2:]
+                partages += 1
+            mots.extend(h)
+            lw = place["w"] if place else 1
+            lh = place["h"] if place else 1
+            for (p, nrm_s, u, v) in neufs:
+                mots.extend(sommet(p[0], p[1], p[2], nrm_s[0], nrm_s[1], nrm_s[2],
+                                   u, v, lw, lh))
+            precedent = coins
+        # Pas de mot de bourrage : la liste finit sur le BIT 2 DU MOT 1 du
+        # dernier polygone, que r3d_scene.cpp lit comme `if (h[1] & 4) break;`.
+        # Le test sur `h[6] == 0` n'est qu'un garde-fou, et un unique mot nul
+        # ne le declenche pas -- il serait relu comme un en-tete a cheval sur
+        # la liste suivante, dont le mot 6 n'est pas nul.
+        listes.append((debut, rayon, len(lot)))
 
     bilan = {"triangles": len(triangles), "partages": partages,
-             "mots": len(mots), "octets": len(mots) * 4}
-    return mots, places, sheet, bilan, triangles
+             "mots": len(mots), "octets": len(mots) * 4,
+             "groupes": len(listes)}
+    return mots, listes, places, sheet, bilan, triangles
 
 
 # ------------------------------------------------------------ verification
 
-def relit(mots, places):
+def relit(mots, places, depart=0):
     """Relit la liste comme le fait r3d_scene.cpp, pour la comparer a la source."""
     out = []
     prev = [None] * 4
-    i = 0
+    i = depart
     while i + 7 <= len(mots):
         h = mots[i:i + 7]
         if h[6] == 0:
@@ -319,6 +389,8 @@ def relit(mots, places):
             break
         out.append(v[:compte])
         prev = v[:compte] + [None] * (4 - compte)
+        if h[1] & 4:        # bit 2 du mot 1 : dernier polygone de la liste
+            break
     return out
 
 
@@ -334,12 +406,34 @@ def main(args):
         raise SystemExit(__doc__)
     nom = pos[0]
     mdl = E.PAR_NOM[nom][0] if nom in E.PAR_NOM else int(nom, 0)
-    mots, places, sheet, bilan, triangles = convertit(nom, mdl, anneau)
+    base_poly = 0x60000
+    base_cull = 0x80000
+    for drapeau, nom_var in (("--base-poly", "base_poly"), ("--base-cull", "base_cull")):
+        if drapeau in args:
+            v = int(args[args.index(drapeau) + 1], 0)
+            if nom_var == "base_poly":
+                base_poly = v
+            else:
+                base_cull = v
+    mots, listes, places, sheet, bilan, triangles = convertit(nom, mdl, anneau)
+
+    # LA CHAINE DE NOEUDS DE CULLING. Un noeud par groupe, chaines par le mot
+    # frere ; le dernier porte 0x01000000, que r3d_scene.cpp lit comme
+    # « pas de frere ». Les adresses sont ABSOLUES et en mots, dans deux
+    # espaces distincts : culling() et model() lisent le meme nombre dans deux
+    # memoires differentes.
+    noeuds = []
+    for i, (off, rayon, _n) in enumerate(listes):
+        noeuds.extend(noeud(base_poly + off,
+                            base_cull + (i + 1) * 10,
+                            rayon, i == len(listes) - 1))
 
     dossier = ICI / "real3d" / nom
     dossier.mkdir(parents=True, exist_ok=True)
     brut = struct.pack("<%dI" % len(mots), *mots)
     (dossier / ("%s_polygones.bin" % nom)).write_bytes(brut)
+    (dossier / ("%s_noeuds.bin" % nom)).write_bytes(
+        struct.pack("<%dI" % len(noeuds), *noeuds))
     if sheet:
         (dossier / ("%s_planche.bin" % nom)).write_bytes(sheet)
 
@@ -351,6 +445,18 @@ def main(args):
           % (bilan["mots"], bilan["octets"], bilan["octets"] / 1048576))
     print("  sans le partage il en aurait fallu %d" % (bilan["triangles"] * 19 + 1))
     print()
+    print("  %d groupe(s), donc %d noeud(s) de culling de 10 mots = %d octets"
+          % (bilan["groupes"], len(listes), len(noeuds) * 4))
+    print("     polygones en RAM de polygones a partir du mot %#x" % base_poly)
+    print("     noeuds en RAM de culling basse a partir du mot %#x" % base_cull)
+    for i, (off, rayon, n) in enumerate(listes[:6]):
+        print("     noeud %2d -> modele %#07x, %4d triangle(s), rayon %9.3f "
+              "(code %04x, relu %9.3f)"
+              % (i, base_poly + off, n, rayon, vers_float16(rayon),
+                 float16(vers_float16(rayon))))
+    if len(listes) > 6:
+        print("     ... et %d autres" % (len(listes) - 6))
+    print()
     print("  textures placees dans la planche :")
     for p in places:
         print("     %d : %4dx%-4d en (%4d, %4d)  format %d%s"
@@ -360,19 +466,27 @@ def main(args):
     # LA PREUVE : on relit ses propres mots comme le fait le moteur, et on
     # compare a la source. Une erreur de virgule fixe, de masque de partage ou
     # d'echelle de coordonnees se voit ici et nulle part ailleurs.
-    relu = relit(mots, places)
-    print("  verification par relecture : %d polygone(s) relus sur %d emis"
-          % (len(relu), bilan["triangles"]))
+    par_groupe = {}
+    for t in triangles:
+        par_groupe.setdefault(t[4], []).append(t)
+    relu = []
+    relus = 0
     pire_p = pire_uv = 0.0
     manques = 0
-    for src, dst in zip(triangles, relu):
-        if dst is None or any(x is None for x in dst):
-            manques += 1
-            continue
-        for (p0, _n, u, v), (p1, u1, v1) in zip(src[3], dst):
-            for k in range(3):
-                pire_p = max(pire_p, abs(p0[k] - p1[k]))
-            pire_uv = max(pire_uv, abs(u - u1), abs(v - v1))
+    for (debut, _r, _n), cle in zip(listes, sorted(par_groupe)):
+        bloc = relit(mots, places, debut)
+        relu.extend(bloc)
+        relus += len(bloc)
+        for src, dst in zip(par_groupe[cle], bloc):
+            if dst is None or any(x is None for x in dst):
+                manques += 1
+                continue
+            for (p0, _n2, u, v), (p1, u1, v1) in zip(src[3], dst):
+                for k in range(3):
+                    pire_p = max(pire_p, abs(p0[k] - p1[k]))
+                pire_uv = max(pire_uv, abs(u - u1), abs(v - v1))
+    print("  verification par relecture : %d polygone(s) relus sur %d emis"
+          % (relus, bilan["triangles"]))
     print("     ecart maximal sur une position : %.6f unite  (le pas de la"
           " virgule fixe 13.11 vaut %.6f)" % (pire_p, 1.0 / ECHELLE_SOMMET))
     print("     ecart maximal sur une coordonnee de texture : %.6f" % pire_uv)
@@ -385,6 +499,8 @@ def main(args):
         f.write("# relu depuis %s_polygones.bin%s" % (nom, chr(10)))
         n = 0
         for poly in relu:
+            if any(x is None for x in poly):
+                continue
             for (pp, _u, _v) in poly:
                 f.write("v %.6f %.6f %.6f%s" % (pp[0], pp[1], pp[2], chr(10)))
             n += len(poly)

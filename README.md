@@ -1151,13 +1151,61 @@ Les deux sont **au plancher** : l'arrondi est optimal, la conversion est exacte
 a la precision du format. Et l'OBJ reconstruit a partir des mots relus rend la
 meme image que l'export direct.
 
+### Les noeuds de culling
+
+Un noeud ne fait pas huit mots mais **dix** sur ce materiel. `r3d_scene.cpp` :
+
+```c
+node_shift = board.stepping > 0x10 ? 2 : 0;
+```
+
+Les deux mots supplementaires sont en 1 et 2 — une echelle et un decalage de
+planche de texture — et tout le reste glisse d'autant. Le commentaire d'en-tete
+decrit la disposition du Step 1.0.
+
+La forme employee n'est pas deduite du commentaire mais **relevee dans la RAM
+de culling d'une sauvegarde d'etat**, ou 21 829 noeuds designent un modele :
+
+| mot | contenu | valeur posee |
+|---|---|---|
+| 0 | `0x12` | type 2, plus le bit 4 : une **translation** en mots 4-6, pas une matrice |
+| 1, 2 | echelle, planche | 0 |
+| 3 | matrice, niveau de detail | 0 |
+| 4-6 | translation | 0, 0, 0 — la geometrie est deja en coordonnees du monde |
+| 7 | enfant | adresse du modele, **bits 24-26 a 1** |
+| 8 | frere | le noeud suivant, ou `0x01000000` pour le dernier |
+| 9 | rayons | melange en haut, culling en bas, en flottants 16 bits |
+
+Le rayon etant compte depuis l'origine et non depuis le centre du groupe, il
+est conservateur et non optimal — mais juste, et le decor est statique.
+
+**Le flottant 16 bits** se verifie contre son decodeur : l'encodeur rend
+`0xF690` pour 0,2051, qui est **exactement** une des valeurs lues dans les
+noeuds du jeu.
+
+**La liste de polygones ne finit pas sur un mot nul** mais sur le **bit 2 du
+mot 1** du dernier polygone : `if (h[1] & 4) break;`. Le test sur `h[6] == 0`
+n'est qu'un garde-fou, et un unique mot nul ne le declenche pas — il serait
+relu comme un en-tete a cheval sur la liste suivante, dont le mot 6 n'est pas
+nul.
+
+Le decor d'entrainement donne **36 groupes**, donc 36 noeuds de 10 mots, soit
+1 440 octets, et 156 512 octets de polygones. Les deux vont dans des memoires
+differentes : les modeles en RAM de polygones (base `0x60000`, au-dessus du
+mot `0x58FC5` ou s'arrete le jeu), les noeuds en RAM de culling basse (base
+`0x80000`, au-dessus de `0x79797`). `culling()` et `model()` lisent le meme
+nombre dans deux memoires distinctes.
+
+**La relecture passe toujours** : 3 184 polygones relus sur 3 184 emis, et
+l'OBJ reconstruit depuis les mots rend la meme image que l'export direct.
+
 ### Ce qui n'est pas fait
 
 - **Les niveaux de detail ne sont pas generes** : seul le niveau 0 de chaque
   texture est ecrit dans la planche.
-- **Les noeuds de culling ne sont pas construits.** Le script produit la liste
-  de polygones ; l'arbre qui la designe -- noeud de culling, pointeur enfant
-  avec les bits 24-26 a 1 pour un modele, matrice, rayon -- reste a ecrire.
+- **Le noeud de viewport n'est pas construit**, ni la table de matrices qu'il
+  designe. La chaine de noeuds existe ; ce qui la designe depuis la racine de
+  la scene, non.
 - **Aucune ROM n'est touchee.** Le script produit des octets dans
   `real3d/<NOM>/`, rien d'autre.
 - Le placement dans la planche suppose une zone libre ; l'occupation reelle de
