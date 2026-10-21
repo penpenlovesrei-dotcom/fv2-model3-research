@@ -21,6 +21,7 @@ les bases de codes de triche, ni dans les guides de la version Dreamcast.
 - [La table de décors et le décor d'entraînement](#la-table-de-décors-et-le-décor-dentraînement)
 - [La résolution des identifiants de ressource](#la-résolution-des-identifiants-de-ressource)
 - [Les ressources 2D de la Dreamcast](#les-ressources-2d-de-la-dreamcast-et-lécran-titre-du-19980605)
+- [La troisième entrée de chaque combattant](#la-troisième-entrée-de-chaque-combattant--un-modèle-de-moindre-détail)
 - [Les outils](#les-outils)
 - [La place pour la géométrie](#la-place-pour-la-géométrie--le-vrom-nest-pas-la-bonne-question)
 - [Reste à faire](#reste-à-faire)
@@ -809,6 +810,65 @@ n'en reste aucune trace exécutable. Douze octets séparent les deux
 
 ---
 
+## La troisième entrée de chaque combattant : un modèle de moindre détail
+
+Chaque combattant occupe plusieurs entrées de `MDL_DAT.AFS`, et l'une d'elles est
+nettement plus petite que les autres. Son rôle était porté ici comme non tranché —
+armure brisée ou niveau de détail. **C'est un niveau de détail**, et la mesure ne
+demande pas d'ouvrir une seule image.
+
+### Le test, et d'où il vient
+
+Une texture est son contenu : deux entrées qui partagent leurs textures au pixel près
+habillent le même personnage de la même façon. Reste à distinguer « moins détaillé »
+de « sans armure », et c'est la version arcade qui donne le départage.
+
+Sur la borne, Honey débarrassée de son armure fait apparaître **21 textures que le
+modèle habillé ne montre jamais** — peau, sous-vêtement, torse (mesuré sur le portage
+`Desktop\fv2-recomp`, en forçant `flag0` à 0x0F et en capturant le round suivant).
+
+**Un modèle sans armure apporte donc des textures à lui. Un modèle de moindre détail
+n'en apporte aucune.** Le nombre qui tranche est donc celui des textures propres, pas
+celui des parties.
+
+### Ce que donnent les 52 entrées appariées
+
+| entrée | parties | textures | parent | ses parties | partagées | propres |
+|---|---|---|---|---|---|---|
+| 18 Bahn | 201 | 48 | 16 | 282 | 83 % | 4 |
+| 25 Charlie | 147 | 42 | 23 | 226 | **100 %** | **0** |
+| 38 Grace | 185 | 51 | 36 | 336 | 96 % | 2 |
+| 42 Honey | 123 | 32 | 40 | 227 | **100 %** | **0** |
+| 47 Jane | 141 | 32 | 45 | 232 | **100 %** | **0** |
+| 54 Mahler | 98 | 25 | 52 | 200 | **100 %** | **0** |
+| 59 Picky | 158 | 46 | 57 | 251 | 84 % | 7 |
+| 63 Raxel | 145 | 30 | 61 | 266 | 93 % | 1 |
+| 71 Emi | 146 | 45 | 69 | 367 | 97 % | 1 |
+
+Neuf entrées, toutes entre 83 % et 100 % de textures reprises d'une entrée deux fois
+plus détaillée, et **de 0 à 7 textures en propre**. Quatre n'en ont aucune. Aucune ne
+s'approche des 21 que l'arcade fait apparaître quand l'armure tombe.
+
+Le compte de parties va dans le même sens : 123 contre 227 pour Honey, 98 contre 200
+pour Mahler, 146 contre 367 pour Emi. Une armure arrachée retire quelques pièces ; ici
+c'est la moitié du modèle qui disparaît, textures inchangées.
+
+### Ce que cela ne dit pas
+
+**Dix entrées n'ont pas d'appariement TEX** (19, 22, 28, 29, 30, 35, 56, 60, 74, 77) et
+sont restées hors de la mesure. B.M., Kuhn, Sanman, Del Sol et Tokio n'ont donc pas de
+troisième entrée *dans ce relevé* ; la leur est peut-être parmi celles-là. Le pavage
+exact ne les couvre pas, et l'enregistrement de ressource à 16 octets n'en parle pas
+non plus — il ne décrit que les banques 2D.
+
+**Les 1 à 7 textures propres de cinq d'entre elles** n'ont pas été regardées une par
+une. Elles peuvent être un détail cuit pour le modèle réduit, ou une texture que le
+parent n'échantillonne pas dans la capture. Rien ici ne le dit.
+
+`role_entrees_reduites.py` refait toute la mesure.
+
+---
+
 ## Le format de ruban, lu exactement
 
 Le point qui bloquait l'export. L'ancien lecteur lisait le compte de l'en-tete
@@ -1062,6 +1122,9 @@ Scripts Python, sans dépendance, pour Windows.
 | `rendu_dessus.py` | rastérise un OBJ vu de dessus — juger une extraction sans ouvrir Blender |
 | `rendu_face.py` | le même, vu de face |
 | `planche_dc.py` | planche contact de toutes les textures d'une entrée |
+| `sortir_textures.py` | sort les textures d'une entrée dans un dossier, une par fichier |
+| `apercu_entrees.py` | toutes les entrées de personnage sur une image, pour identifier |
+| `role_entrees_reduites.py` | à quoi sert la troisième entrée, plus petite, de chaque combattant |
 | `desas_sh4.py` | désassembleur SH-4 : lit une adresse sans demander que ce soit du code |
 | `tables_sh4.py` | quatre découvreurs — qui charge un littéral, qui saute ici, les tables de `BRAF`, et le graphe d'appels remonté |
 | `decor_vers_entree.py` | fait voter un dossier de dump pour trouver l'entrée MDL d'un décor |
@@ -1395,9 +1458,8 @@ stockés. Lecture plausible, non prouvée. Écarté par la mesure : une fenêtre
 d'intercalation trop courte, une normale rangée ailleurs, un autre pas
 uniforme.
 
-**Le rôle de la troisième entrée réduite** de chaque personnage — 42 pour
-Honey, 47 pour Jane : armure brisée ou niveau de détail, non tranché. Et
-**comment le jeu choisit le second costume de Honey** (MDL 43 et 44), qu'il ne
+**Comment le jeu choisit le second costume de Honey**
+(MDL 43 et 44), qu'il ne
 nomme nulle part : `NURSE`, `COSTUME`, `SECRET`, `MAID`, `APRON`, `OUTFIT`,
 balayés en ASCII et en Shift-JIS dans tout le binaire — zéro occurrence.
 
