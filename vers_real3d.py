@@ -435,6 +435,14 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000,
     h[5] = ((lod & 0xFFFFFF) << 8) | (yc & 0x1F) | ((xc & 1) << 7)
     h[6] |= (place["format"] & 7) << 7
     if place["transparente"]:
+        # LES BITS 0-2 SONT « TEXTURE ALPHA », et sans eux le rendu fait
+        # `t.a = 1` : la texture est bien echantillonnee, mais son alpha est
+        # jete, et les faisceaux sortent en barres rouges opaques. Le moteur
+        # ne teste que leur non-nullite, pas leur valeur.
+        # Mesure sur la planche : la texture du faisceau est en RGBA4 et
+        # 65,6 % de ses texels ont un alpha nul, les autres 13, 14 ou 15 --
+        # c'est un trait lumineux sur fond vide, il lui faut son alpha.
+        h[6] |= 0x7                            # bits 0-2 : alpha de texture
         h[6] |= 1 << 31                        # test de contour
         h[6] |= 0x1F << 18                     # translucidite pleine
     else:
@@ -660,10 +668,24 @@ def scene(listes, base_poly, base_cull, base_hi, ambiante=0.0):
         noeuds.extend(noeud(base_poly + off, base_cull + 10 * (i + 2),
                             rayon, i == len(listes) - 1))
 
-    # Le recul se calcule sur le rayon du decor SANS son enveloppe : celle-ci
-    # fait 1118 unites et cadrerait la camera a deux kilometres.
+    # LE RECUL SE CALCULE SUR LE DECOR UTILE, pas sur ce qui l'entoure. Le
+    # decor d'entrainement se mesure ainsi, par groupe :
+    #
+    #     le sol (texture 0)                      rayon   4,78
+    #     le dessous du sol (texture 5)           rayon  10,12
+    #     emetteurs et faisceaux du ring          rayon   8,6 a 9,6
+    #     QUATRE grappes d'emetteurs lointaines   rayon  ~1 020
+    #     l'enveloppe (texture 2)                 rayon   1 000, y de -500 a 500
+    #
+    # Le lointain n'est donc pas UN groupe mais CINQ, et un percentile a 0,9
+    # tombait dessus : la camera se posait a 2 470 unites, dehors et sous le
+    # cylindre, et on ne voyait plus rien. Le lointain est a deux ordres de
+    # grandeur -- on garde ce qui tient dans dix fois la mediane, ce qui separe
+    # 10,12 de 1 000 sans rien regler a la main.
     rayons = sorted(r for _o, r, _n in listes)
-    utile = rayons[int(len(rayons) * 0.9)] if rayons else 10.0
+    med = rayons[len(rayons) // 2] if rayons else 10.0
+    proches = [r for r in rayons if r <= 10.0 * med] or rayons
+    utile = max(proches) if proches else 10.0
     recul = max(6.0, utile / 0.4142)
     mat = matrices(recul=recul, hauteur=utile * 0.35, pique=14.0)
     lod = table_lod()
