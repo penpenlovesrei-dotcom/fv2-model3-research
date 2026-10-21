@@ -119,6 +119,90 @@ def noeud(enfant_mots, frere_mots, rayon, dernier):
     return n
 
 
+def matrices():
+    """La table de matrices : douze flottants chacune, translation en tete puis
+    la 3x3 PAR RANGEES. `mult_matrix` de r3d_scene.cpp :
+
+        m[0]=s[3] m[4]=s[4] m[8]=s[5]  m[12]=s[0]
+        m[1]=s[6] m[5]=s[7] m[9]=s[8]  m[13]=s[1]
+        m[2]=s[9] m[6]=s[10] m[10]=s[11] m[14]=s[2]
+
+    Les deux premieres sont relevees dans la table du jeu (0x802A80) et non
+    inventees : la 0 est la matrice de base que le viewport applique toujours,
+    une permutation d'axes ; la 1 est le RECUL DE CAMERA, (0, -0,6, -3,1), ce
+    qui recoupe les 2,80 et 3,00 de l'enregistrement de decor.
+    """
+    m0 = [0.0, 0.0, 0.0,
+          0.0, 0.0, -1.0,
+          1.0, 0.0, 0.0,
+          0.0, -1.0, 0.0]
+    m1 = [0.0, -0.6, -3.1,
+          1.0, 0.0, 0.0,
+          0.0, 1.0, 0.0,
+          0.0, 0.0, 1.0]
+    return m0 + m1
+
+
+def table_lod():
+    """Quatre couples (taille de suppression, facteur de melange), releves
+    dans la table du jeu. Le dernier couple a une taille nulle, donc
+    `lod_scale >= lod_del(3)` passe toujours et rien n'est supprime."""
+    return [0.05, 1000.0, 0.025, 1000.0, 0.015, 10000.0, 0.0, 100000.0]
+
+
+def viewport(premier_noeud, base_mat, base_lod, largeur=495.75, hauteur=384.0):
+    """Les 0x28 mots d'un viewport, copies de celui que le jeu pose en
+    0x800000 -- frustum symetrique a 45 degres (0,382683 = sin 22,5), plein
+    ecran, lumiere en face, pas de brouillard.
+
+    Seuls trois mots changent : l'enfant, la table de matrices et celle des
+    niveaux de detail. Le viewport suivant est coupe (0x01000000) pour que la
+    scene ne contienne que celle-ci.
+    """
+    v = [0] * 0x28
+    v[0x00] = 0x10                       # priorite 2, pas desactive
+    v[0x01] = 0x01000000                 # pas de viewport suivant
+    v[0x02] = premier_noeud & 0xFFFFFF   # bits 24-26 a 0 : un noeud de culling
+    v[0x03] = _f(423.362457)             # cota
+    v[0x04], v[0x05], v[0x06] = _f(1.0), _f(-0.0), _f(0.0)
+    v[0x07] = _f(1.0)                    # intensite du soleil
+    v[0x08], v[0x09] = _f(1.207107), _f(1.559180)   # cv, cw
+    v[0x0A], v[0x0B] = _f(0.5), _f(0.5)             # io, jo
+    for i, c in enumerate((0.382683, 0.923880, 0.305386, 0.952229,
+                           0.382683, -0.923880, 0.305386, -0.952229)):
+        v[0x0C + i] = _f(c)
+    v[0x14] = (int(hauteur * 4) << 16) | int(largeur * 4)
+    v[0x16] = base_mat & 0xFFFFFF
+    v[0x17] = base_lod & 0xFFFFFF
+    v[0x1A] = 0                          # coin haut gauche
+    v[0x1D] = v[0x1E] = 0x00100640
+    v[0x1F], v[0x21] = _f(0.125), _f(8.0)
+    v[0x24] = 0x0000FF00                 # ambiant 1,0
+    v[0x25] = 0x00FF0000                 # ambiant de brouillard 1,0
+    return v
+
+
+def _f(x):
+    return struct.unpack("<I", struct.pack("<f", float(x)))[0]
+
+
+def racine(enfant_noeud, matrice=1):
+    """Le noeud racine : il applique la matrice de camera et donne la chaine.
+
+    Forme relevee sur le noeud que le jeu pose en 0x800030 : type 1, matrice 1
+    dans le mot 3, rayons satures. L'enfant est ici un NOEUD DE CULLING
+    (bits 24-26 a 0) et non une liste de pointeurs, ce qui revient au meme et
+    evite une indirection.
+    """
+    n = [0] * 10
+    n[0] = 0x00000001
+    n[3] = matrice & 0xFFF
+    n[7] = enfant_noeud & 0xFFFFFF
+    n[8] = 0x01000000
+    n[9] = 0x7FFF7FFF
+    return n
+
+
 def fixe24(valeur, echelle):
     """Un mot dont les 24 bits de poids fort portent `valeur * echelle`."""
     v = int(round(valeur * echelle))
@@ -399,6 +483,85 @@ def _s24(mot):
     return v - (1 << 24) if v & (1 << 23) else v
 
 
+def scene(listes, base_poly, base_cull, base_hi):
+    """Assemble la scene entiere : viewport, matrices, LOD, racine, chaine.
+
+    Deux memoires, deux bases. Les modeles vont en RAM de POLYGONES, les
+    noeuds et la racine en RAM de CULLING BASSE, le viewport et les deux
+    tables en RAM de CULLING HAUTE -- c'est la seule qui soit adressable en
+    0x800000, et `viewport(0x800000)` est le point d'entree de la scene.
+    """
+    noeuds = [0] * 10
+    noeuds[:] = racine(base_cull + 10)
+    for i, (off, rayon, _n) in enumerate(listes):
+        noeuds.extend(noeud(base_poly + off, base_cull + 10 * (i + 2),
+                            rayon, i == len(listes) - 1))
+
+    mat = matrices()
+    lod = table_lod()
+    adr_vp = base_hi
+    adr_mat = base_hi + 0x28
+    adr_lod = adr_mat + len(mat)
+    hi = {}
+    for i, m in enumerate(viewport(base_cull, 0x800000 + adr_mat, 0x800000 + adr_lod)):
+        hi[adr_vp + i] = m
+    for i, x in enumerate(mat):
+        hi[adr_mat + i] = _f(x)
+    for i, x in enumerate(lod):
+        hi[adr_lod + i] = _f(x)
+    return noeuds, hi, {"viewport": adr_vp, "matrices": adr_mat, "lod": adr_lod}
+
+
+def parcourt(hi, adr_vp, noeuds, base_cull, mots, base_poly):
+    """Marche la scene comme le ferait le moteur, et dit ce qu'elle atteint.
+
+    C'est la preuve que la chaine tient : si un pointeur est faux, un genre
+    mal pose ou un frere mal chaine, le compte de modeles atteints le dit.
+    """
+    def lire_cull(a):
+        a &= 0xFFFFFF
+        if 0x800000 <= a < 0x840000:
+            return lambda i: hi.get((a & 0x3FFFF) + i, 0)
+        if a < 0x100000:
+            return lambda i: noeuds[a - base_cull + i] if 0 <= a - base_cull + i < len(noeuds) else 0
+        return None
+    v = lire_cull(0x800000 + adr_vp)
+    if v is None:
+        return {"erreur": "viewport illisible"}
+    atteints = []
+    if v(0) & 0x20:
+        return {"erreur": "viewport desactive"}
+    enfant = v(2)
+    if ((enfant >> 24) & 5) != 0:
+        return {"erreur": "l'enfant du viewport n'est pas un noeud de culling"}
+    a = enfant & 0xFFFFFF
+    vus = set()
+    pile = [a]
+    while pile:
+        a = pile.pop()
+        if a in vus or len(vus) > 4096:
+            continue
+        vus.add(a)
+        n = lire_cull(a)
+        if n is None:
+            continue
+        w0 = n(0)
+        if (w0 & 3) == 0 or (w0 & 0x300) == 0x300:
+            continue
+        ch = n(7) & 0x7FFFFFF
+        genre = (ch >> 24) & 5
+        if genre == 1:
+            atteints.append(ch & 0xFFFFFF)
+        elif genre == 0 and (ch & 0xFFFFFF):
+            pile.append(ch & 0xFFFFFF)
+        fr = n(8) & 0x1FFFFFF
+        if not (fr & 0x1000000) and fr:
+            pile.append(fr)
+    attendus = {base_poly + off for off, _r, _n in [(o, r, c) for o, r, c in
+                [(x[0], x[1], x[2]) for x in []]]}
+    return {"modeles": sorted(atteints), "noeuds": len(vus)}
+
+
 def main(args):
     anneau = "--anneau" in args
     pos = [a for a in args if not a.startswith("--")]
@@ -422,11 +585,8 @@ def main(args):
     # « pas de frere ». Les adresses sont ABSOLUES et en mots, dans deux
     # espaces distincts : culling() et model() lisent le meme nombre dans deux
     # memoires differentes.
-    noeuds = []
-    for i, (off, rayon, _n) in enumerate(listes):
-        noeuds.extend(noeud(base_poly + off,
-                            base_cull + (i + 1) * 10,
-                            rayon, i == len(listes) - 1))
+    base_hi = 0x8000          # au-dessus du mot 0x4DF0 ou s'arrete le jeu
+    noeuds, hi, adr = scene(listes, base_poly, base_cull, base_hi)
 
     dossier = ICI / "real3d" / nom
     dossier.mkdir(parents=True, exist_ok=True)
@@ -434,6 +594,10 @@ def main(args):
     (dossier / ("%s_polygones.bin" % nom)).write_bytes(brut)
     (dossier / ("%s_noeuds.bin" % nom)).write_bytes(
         struct.pack("<%dI" % len(noeuds), *noeuds))
+    hi_max = max(hi) + 1
+    bloc_hi = [hi.get(i, 0) for i in range(base_hi, hi_max)]
+    (dossier / ("%s_culling_haut.bin" % nom)).write_bytes(
+        struct.pack("<%dI" % len(bloc_hi), *bloc_hi))
     if sheet:
         (dossier / ("%s_planche.bin" % nom)).write_bytes(sheet)
 
@@ -445,8 +609,12 @@ def main(args):
           % (bilan["mots"], bilan["octets"], bilan["octets"] / 1048576))
     print("  sans le partage il en aurait fallu %d" % (bilan["triangles"] * 19 + 1))
     print()
-    print("  %d groupe(s), donc %d noeud(s) de culling de 10 mots = %d octets"
-          % (bilan["groupes"], len(listes), len(noeuds) * 4))
+    print("  %d groupe(s), %d noeud(s) de 10 mots (racine comprise) = %d octets"
+          % (bilan["groupes"], len(noeuds) // 10, len(noeuds) * 4))
+    print("     viewport en culling HAUT au mot %#x (adresse %#x)"
+          % (adr["viewport"], 0x800000 + adr["viewport"]))
+    print("     table de matrices au mot %#x, table de LOD au mot %#x"
+          % (adr["matrices"], adr["lod"]))
     print("     polygones en RAM de polygones a partir du mot %#x" % base_poly)
     print("     noeuds en RAM de culling basse a partir du mot %#x" % base_cull)
     for i, (off, rayon, n) in enumerate(listes[:6]):
@@ -506,6 +674,18 @@ def main(args):
             n += len(poly)
             f.write("f %d %d %d%s" % (n - 2, n - 1, n, chr(10)))
     print("  %s" % chemin_obj)
+    print()
+    # LA PREUVE DE LA SCENE : on la marche comme le moteur, depuis le viewport.
+    marche = parcourt(hi, adr["viewport"], noeuds, base_cull, mots, base_poly)
+    attendus = sorted(base_poly + off for off, _r, _n in listes)
+    if "erreur" in marche:
+        print("  parcours de la scene : %s" % marche["erreur"])
+    else:
+        trouves = sorted(marche["modeles"])
+        print("  parcours de la scene depuis le viewport : %d noeud(s) visite(s), "
+              "%d modele(s) atteint(s) sur %d attendus%s"
+              % (marche["noeuds"], len(trouves), len(attendus),
+                 "  -- TOUS" if trouves == attendus else "  -- DIVERGENCE"))
     print()
     print("  %s" % (dossier / ("%s_polygones.bin" % nom)))
     return mots, places

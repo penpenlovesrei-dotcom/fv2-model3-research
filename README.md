@@ -1199,13 +1199,65 @@ nombre dans deux memoires distinctes.
 **La relecture passe toujours** : 3 184 polygones relus sur 3 184 emis, et
 l'OBJ reconstruit depuis les mots rend la meme image que l'export direct.
 
+### Le viewport et la table de matrices
+
+Le point d'entree de la scene est `viewport(0x800000)` — la RAM de culling
+**haute**, pas la basse. `culling()` fait la correspondance :
+
+```c
+if (addr >= 0x800000 && addr < 0x840000) return cull_hi + (addr & 0x3FFFF);
+if (addr < 0x100000) return cull_lo + addr;
+```
+
+Le viewport pose ici est **copie de celui que le jeu ecrit en `0x800000`**,
+releve dans la sauvegarde d'etat : frustum symetrique a 45 degres
+(`0,382683 = sin 22,5`), plein ecran 495x384, lumiere en face, pas de
+brouillard. Trois mots seulement changent — l'enfant, la table de matrices et
+celle des niveaux de detail — et le viewport suivant est coupe a `0x01000000`
+pour que la scene ne contienne que celle-ci.
+
+**La table de matrices** tient douze flottants par entree : la translation en
+tete, puis la 3x3 **par rangees**. Les deux premieres sont relevees, pas
+inventees :
+
+| | translation | rangees |
+|---|---|---|
+| matrice 0 | (0, 0, 0) | permutation d'axes : (0,0,−1), (1,0,0), (0,−1,0) |
+| matrice 1 | **(0, −0,6, −3,1)** | identite |
+
+La 0 est celle que le viewport applique toujours (`mult_matrix(0)`). La 1 est
+le **recul de camera**, ce qui recoupe les 2,80 et 3,00 de l'enregistrement de
+decor — une confirmation de plus que les deux versions partagent l'echelle.
+
+La **table de niveaux de detail** est elle aussi relevee : quatre couples
+(taille de suppression, facteur de melange), dont le dernier a une taille
+nulle, donc `lod_scale >= lod_del(3)` passe toujours et rien n'est supprime.
+
+Le **noeud racine** reprend la forme de celui que le jeu pose en `0x800030` :
+type 1, matrice 1 dans le mot 3, rayons satures a `0x7FFF7FFF`. Son enfant est
+la chaine des noeuds de groupe.
+
+### La scene se parcourt
+
+Le script marche sa propre scene comme le ferait le moteur, en partant du
+viewport : **37 noeuds visites, 36 modeles atteints sur 36**. Un pointeur faux,
+un genre mal pose dans les bits 24-26 ou un frere mal chaine se verrait la.
+
+La scene complete du decor d'entrainement tient dans trois memoires :
+
+| memoire | contenu | base | taille |
+|---|---|---|---|
+| RAM de polygones | 36 listes de polygones | mot `0x60000` | 156 512 octets |
+| RAM de culling basse | racine + 36 noeuds | mot `0x80000` | 1 480 octets |
+| RAM de culling haute | viewport, matrices, LOD | mot `0x8000` | 288 octets |
+
+Les trois bases sont au-dessus de ce que le jeu occupe (`0x58FC5`, `0x79797`,
+`0x4DF0`).
+
 ### Ce qui n'est pas fait
 
 - **Les niveaux de detail ne sont pas generes** : seul le niveau 0 de chaque
   texture est ecrit dans la planche.
-- **Le noeud de viewport n'est pas construit**, ni la table de matrices qu'il
-  designe. La chaine de noeuds existe ; ce qui la designe depuis la racine de
-  la scene, non.
 - **Aucune ROM n'est touchee.** Le script produit des octets dans
   `real3d/<NOM>/`, rien d'autre.
 - Le placement dans la planche suppose une zone libre ; l'occupation reelle de
