@@ -41,6 +41,7 @@ part -- ce script ne touche a aucune ROM, il produit des octets.
 Usage :
     py -3 vers_real3d.py TEST                 -> real3d/TEST/
     py -3 vers_real3d.py TEST --anneau        avec la replication des emetteurs
+    py -3 vers_real3d.py TEST --anneau --cam identite    pour l'injection additive
     py -3 vers_real3d.py TEST --base 0x60000  adresse de depart en mots
 """
 
@@ -56,6 +57,7 @@ import rubans_dc as R
 import textures_dc as T
 
 # Step 2.0 : voir r3d_scene.cpp
+CAMERA = "camera"   # "camera" | "identite" | "permutation" (--cam)
 ECHELLE_SOMMET = 2048.0        # 13.11
 ECHELLE_NORMALE = 4194304.0    # 2.22
 ECHELLE_UV = 8.0               # les coordonnees sont en 1/8 de texel
@@ -137,6 +139,20 @@ def matrices(recul=24.0, hauteur=4.0, pique=12.0):
           0.0, 0.0, -1.0,
           1.0, 0.0, 0.0,
           0.0, -1.0, 0.0]
+    if CAMERA == "identite":
+        # Pour l'injection ADDITIVE : on ne veut plus de camera a nous. Avec la
+        # matrice 1 a l'identite, les modeles sortent en coordonnees de MONDE,
+        # et c'est le port qui les compose avec la matrice de camera du jeu
+        # (`Viewport::root`) pour les poser dans sa scene.
+        return m0 + [0.0, 0.0, 0.0,
+                     1.0, 0.0, 0.0,
+                     0.0, 1.0, 0.0,
+                     0.0, 0.0, 1.0]
+    if CAMERA == "permutation":
+        # La meme chose, mais en passant par la permutation d'axes que le
+        # viewport du jeu applique toujours : a essayer si le decor arrive
+        # couche.
+        return m0 + m0
     return m0 + matrice_camera(recul, hauteur, pique)
 
 
@@ -755,6 +771,8 @@ def parcourt(hi, adr_vp, noeuds, base_cull, mots, base_poly):
 
 def main(args):
     anneau = "--anneau" in args
+    if "--cam" in args:
+        globals()["CAMERA"] = args[args.index("--cam") + 1]
     pos = [a for a in args if not a.startswith("--")]
     if not pos:
         raise SystemExit(__doc__)

@@ -1813,6 +1813,63 @@ elle, est mesurée. Les hitbox des lasers. Les deux animations du décor.
 le premier plan — c'est ce qui a fait croire plusieurs fois que le crochet ne
 se déclenchait pas.
 
+## Le decor dans le jeu : ce qui manque vraiment est le creneau 3
+
+Mesure le 22 octobre 2026, en faisant tourner le decor `TEST` dans le port.
+
+**L'index du decor courant est l'octet `0x0058FD9F`**, et `TEST` vaut 0. Il
+indexe la table des 27 enregistrements de `0x70` octets en `0x00075170`, dont
+le `+0x00` pointe le nom : les 27 noms se lisent en clair. Seize sites
+l'ecrivent, dont la demonstration d'attract, qui pose ses decors **en dur**
+(`0x000B3C4` ecrit 21, `ADV_TOWER`) sans passer par le tireur.
+
+**Le tireur est `0x0007111C`** : il prend un octet du generateur, le reduit
+modulo 27, puis filtre par un masque de 27 octets en `0x004836FF` -- zero
+autorise. Il n'est appele qu'au demarrage d'un combat, depuis `0x000711E4` et
+`0x0007128C`.
+
+Forcer le decor en reposant l'octet a chaque image **ne marche pas** : les
+modeles d'un decor sont deja charges quand l'octet dit l'autre, et on obtient
+le decor de l'un avec le sol de l'autre. Il faut forcer le CHOIX, une fois, en
+patchant le tireur :
+
+    0007111C   stwu r1,-0x20(r1)   ->   li r3,<n>
+    00071120   mflr r0             ->   blr
+
+**Ce qui manque a `TEST`, vu a l'ecran puis lu dans la donnee.** Le combat
+force sur `TEST` donne les combattants debout, leurs ombres, un plan blanc, et
+rien d'autre. Le `+0x08` de chaque enregistrement pointe huit identifiants de
+ressource :
+
+|  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| TEST | a02e08 | a02e0c | a02e05 | **00000000** | 0 | 0 | a10b02 | 0 |
+| WESTERN | a02e08 | a02e0c | a02e05 | **a01001** | a02e0d | a02e0e | a10b02 | 0 |
+| MUSEUM | a02e08 | a02e0c | a02e05 | **a0100a** | 0 | 0 | a10b03 | 0 |
+
+Les creneaux 0, 1, 2 et 6 sont **identiques pour tous les decors** : ce sont
+les ressources partagees. Le creneau **3 est la geometrie propre**, et pour
+`TEST` il vaut zero. **Le ring absent, c'est exactement ce zero**, et rien
+d'autre ne manque -- la physique du sol, elle, est deja la : les combattants
+tiennent debout.
+
+**D'ou l'injection ADDITIVE.** Plutot que de remplacer la scene du jeu, le
+port construit la sienne, puis, quand l'octet du decor vaut celui qu'on vise,
+y ajoute nos modeles en composant les matrices :
+
+    m.matrix = viewport.root * m.matrix;
+
+`root` est la camera du jeu, monde vers vue ; nos modeles sont convertis avec
+`--cam identite`, donc leur matrice est modele vers monde. Le jeu garde ses
+combattants, ses ombres et son interface.
+
+**Un piege, et il a coute une passe.** La planche de textures injectee
+remplacait celle du jeu **globalement**. C'est juste quand on remplace toute la
+scene, et faux quand on ajoute : les modeles du jeu gardent leurs coordonnees
+mais vont les chercher dans une planche qui ne les contient pas. A l'ecran :
+les vignettes de l'ecran de selection portant les bandes du ring, et des
+combattants tout noirs. La planche doit etre choisie **par maillage**.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
