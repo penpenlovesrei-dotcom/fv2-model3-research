@@ -2088,6 +2088,55 @@ descendre.
 Le fichier est facultatif -- sans lui la scene est fixe -- et le journal
 d'injection nomme chaque modele anime avec son pas et sa periode.
 
+### Ce que l'ecran a corrige, et ce qu'un essai a ferme
+
+Quatre defauts vus en jouant, quatre causes, et chacune dans le rendu ou dans
+la donnee -- aucune dans la geometrie.
+
+**Les combattants disparaissaient pendant la presentation.** Notre viewport
+copiait celui d'INDICE 0, donc sa priorite. Or le rasteriseur vide le tampon de
+profondeur a chaque niveau de priorite, et un niveau superieur repeint ceux
+d'en dessous. Mesure pendant l'intro : le jeu pose une dizaine de viewports,
+les combattants sont dans un de priorite 1, et le premier de la liste est en
+priorite 2. On prend desormais la priorite de celui qui porte **le plus de
+modeles** -- la scene de combat.
+
+**Le cylindre ne bougeait pas.** On animait le modele par son RANG, en
+supposant que le rendu les construit dans l'ordre de la conversion. Rien ne le
+garantit. On le reconnait maintenant a sa **texture**, comme la conversion
+retrouve le groupe et comme la routine Dreamcast retrouve son objet.
+
+**La jonction du cylindre laissait un trou.** La routine d'origine ne dessine
+pas le cylindre une fois : elle l'instancie a `±500`, `±1000`, `±1500`, `±2000`
+et `±2500` -- c'est a cela que servait la table de `0x8C048B84`. Onze
+exemplaires espaces de 500, soit la hauteur d'un exemplaire : la descente est
+alors continue et le bouclage invisible.
+
+**Le sol etait blanc au debut du round.** Le projecteur. Le rendu l'AJOUTE
+apres l'eclairage (`lr = li + spot_colour * lobe`), et nos polygones a ombrage
+fixe portent deja le gris peint dans la donnee. Un projecteur allume pour la
+presentation s'ajoutait par-dessus ; en plein combat, eteint, le sol etait
+correct. On l'annule sur notre viewport, comme le brouillard.
+
+**L'essai qui a ferme une piste.** Le champ `+0x20` d'un decor pointe les
+comportements qu'il active, par indice dans la table de `0x1C` octets de
+`0x00114FE0` :
+
+    WESTERN  compte 9 : 08 06 05 04 01 02 03 07 0b
+    TOWER    compte 9 : 08 06 05 04 01 02 03 0b 0d
+    TEST     compte 0 : rien
+
+Les sept premiers sont communs a tous : la machinerie des murs, de la sortie de
+ring et de la chute est **generique**, et chaque decor l'active. On a donc fait
+pointer `TEST` sur la liste de `TOWER`, en un seul mot, pour lui donner murs et
+chute sans fabriquer aucune donnee.
+
+A l'ecran : les comportements s'activent -- des objets apparaissent et eclatent
+-- mais ils referencent la geometrie de LEUR decor. Sur `TEST`, qui ne l'a pas,
+cela ne donne que des eclats parasites, et ni mur ni chute. **Une liste n'est
+pas transposable.** Il faudra lire ce que les entrees 08, 06, 05 et 04 vont
+chercher, et leur donner la geometrie du ring.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement

@@ -841,9 +841,16 @@ def main(args):
     # Le port translate le modele de (dx, dy, dz) * h, ou h monte de 1 par image
     # et repasse a 0 au-dela de la periode. Les valeurs viennent de la routine
     # Dreamcast 0x8C048878 : translation (0, -hauteur, 0), hauteur bornee a 500.
-    lignes = ["# modele dx dy dz periode  (voir le README : l'animation du ring)"]
-    for i in bilan.get("cylindre", []):
-        lignes.append("%d 0 -1 0 500" % i)
+    # On designe le modele par SA TEXTURE, pas par son rang : rien ne garantit que
+    # le rendu construise les modeles dans l'ordre de la conversion, et c'est pour
+    # avoir suppose le contraire que le cylindre ne bougeait pas.
+    lignes = ["# texX texY dx dy dz periode pas copies  (voir le README : l'animation du ring)"]
+    for p in places:
+        if p["i"] == 2 and bilan.get("cylindre"):
+            # Le pas et le nombre de copies viennent de la table de constantes de
+            # 0x8C048B84 : la routine d'origine dessine le meme objet a +-500, +-1000,
+            # +-1500, +-2000 et +-2500, soit onze exemplaires espaces de 500.
+            lignes.append("%d %d 0 -1 0 500 500 5" % (p["x"], p["y"]))
     (dossier / "anime.txt").write_text("\n".join(lignes) + "\n", encoding="ascii")
 
     print("%s : entree MDL %d%s" % (nom, mdl, "  (--anneau)" if anneau else ""))
