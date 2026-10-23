@@ -581,10 +581,25 @@ def convertit(nom, indice_mdl, anneau=False):
     for t in triangles:
         par_groupe.setdefault(t[4], []).append(t)
 
+    # QUEL MODELE EST LE CYLINDRE, et pourquoi on le designe ici.
+    #
+    # Mesure sur Dreamcast (voir le README) : la routine du decor d'entrainement
+    # translate un seul objet de `(0, -hauteur, 0)`, et cet objet porte l'index
+    # de texture 2 -- l'enveloppe. Le compteur monte de 1 par image et repasse a
+    # 0 au-dela de 500, soit exactement la demi-hauteur du cylindre.
+    #
+    # La conversion est statique : elle ne peut pas animer. Elle NOMME donc le
+    # modele, et le port applique la translation a chaque image. Les modeles
+    # sortent dans l'ordre des cles triees, donc le rang d'une cle dans cet
+    # ordre EST l'indice du modele.
+    ordre = sorted(par_groupe)
+    cylindre = [i for i, cle in enumerate(ordre)
+                if any(t[0] and t[0]["i"] == 2 for t in par_groupe[cle])]
+
     mots = []
     listes = []             # (offset en mots depuis base_poly, rayon, nb triangles)
     partages = 0
-    for cle in sorted(par_groupe):
+    for cle in ordre:
         debut = len(mots)
         precedent = None
         lot = par_groupe[cle]
@@ -624,7 +639,8 @@ def convertit(nom, indice_mdl, anneau=False):
              "mots": len(mots), "octets": len(mots) * 4,
              "groupes": len(listes), "ambiante": 0.0,
              "peintes": sum(1 for t in triangles if t[5]),
-             "eclairees": sum(1 for t in triangles if not t[5])}
+             "eclairees": sum(1 for t in triangles if not t[5]),
+             "cylindre": cylindre}
     return mots, listes, places, sheet, bilan, triangles
 
 
@@ -819,6 +835,16 @@ def main(args):
         (dossier / "planche.bin").write_bytes(sheet)
     if sheet:
         (dossier / ("%s_planche.bin" % nom)).write_bytes(sheet)
+
+    # CE QUI S'ANIME, pour le port. Une ligne par modele a bouger :
+    #     <indice> <dx> <dy> <dz> <periode>
+    # Le port translate le modele de (dx, dy, dz) * h, ou h monte de 1 par image
+    # et repasse a 0 au-dela de la periode. Les valeurs viennent de la routine
+    # Dreamcast 0x8C048878 : translation (0, -hauteur, 0), hauteur bornee a 500.
+    lignes = ["# modele dx dy dz periode  (voir le README : l'animation du ring)"]
+    for i in bilan.get("cylindre", []):
+        lignes.append("%d 0 -1 0 500" % i)
+    (dossier / "anime.txt").write_text("\n".join(lignes) + "\n", encoding="ascii")
 
     print("%s : entree MDL %d%s" % (nom, mdl, "  (--anneau)" if anneau else ""))
     print("  %d triangle(s), dont %d reprenant deux sommets du precedent (%.1f %%)"

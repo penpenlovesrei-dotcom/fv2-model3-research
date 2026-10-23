@@ -2060,6 +2060,34 @@ offset. Sur la sauvegarde du 20 octobre, prise en plein combat :
 
 Les neuf autres sauvegardes sont a zero : elles ont ete prises hors animation.
 
+### Porter l'animation : la conversion nomme, le port anime
+
+La conversion est statique, donc elle ne peut pas animer. Elle **nomme** ce qui
+bouge, et le port applique.
+
+`vers_real3d.py` retrouve le modele par sa TEXTURE, comme la routine Dreamcast
+le retrouve par son objet : le groupe dont une partie porte l'index 2 est
+l'enveloppe. Sur le decor d'entrainement c'est le **modele 35**, 192 triangles,
+rayon englobant 1 118,0 -- soit exactement la racine de 1000 au carre plus 500
+au carre, la sphere du cylindre. Il ecrit `anime.txt` :
+
+    # modele dx dy dz periode
+    35 0 -1 0 500
+
+Le port lit ce fichier et, a chaque image :
+
+    const float h = float(tic % uint64_t(a.periode + 1));   // 0..500 puis 0
+    m.matrix = t * m.matrix;                                 // puis camera * ...
+
+La translation vient **a gauche** de la transformation du modele et a droite de
+la camera : la routine d'origine empile la matrice, translate, puis dessine, et
+le decalage est donc dans l'espace du MONDE, pas dans celui de l'objet. Se
+tromper de cote ferait tourner le cylindre autour du ring au lieu de le faire
+descendre.
+
+Le fichier est facultatif -- sans lui la scene est fixe -- et le journal
+d'injection nomme chaque modele anime avec son pas et sa periode.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
