@@ -3001,6 +3001,116 @@ mur.
 
 ---
 
+## Qui arme le short replay : une propriété du coup, tenue dix images
+
+La question qui restait. Elle se décode entièrement, sans une seule mesure.
+
+### La tâche du replay et ses étapes
+
+Le short replay n'est pas une des 44 tâches de `0x00114FE0` : c'est une routine
+du second ordonnanceur (`0x00039174`, blocs `[bloc]` bit 0 et `[bloc+4]`
+l'entrée). Son init, `0x0001E684`, remet tout son contexte à zéro puis écrit sa
+propre entrée `0x0001E708` en `[r12+4]`.
+
+`0x0001E708` répartit par `[r12 + 0x6D]` dans une table **non alignée** en
+`0x00114F51` -- adresse que Ghidra donnait littéralement, et qui se lit comme
+telle, le PowerPC acceptant les `lwz` désalignés. Ses étapes :
+
+```
+etape 0 : 0x0001EAE4        etape 4 : 0x0001F080
+etape 1 : 0x0001EDE0        etape 5 : 0x0001EDE0
+etape 2 : 0x0001F080        etape 6 : 0x0001F080
+etape 3 : 0x0001EF24        etape 7 : 0x0001EF24   ... environ 33 etapes
+```
+
+Le motif se répète : rejouer, rembobiner, rejouer, rembobiner. Chaque passe
+décrémente `[r12 + 0x69]` (`0x0001EEDC`), donc le point de reprise avance d'une
+image à chaque fois : **le même instant repris successivement, un peu plus
+tard**. Ce sont les angles qu'on voit sur Dreamcast.
+
+Les quatre mots juste avant la table sont son bloc de réglage :
+
+```
+0x00114F40  5      la base du rembobinage
+0x00114F44  0x0A   le SEUIL : dix images consecutives
+0x00114F48  4      (le nombre de passes)
+0x00114F4C  0      le drapeau « un short replay tourne »
+```
+
+### L'armement
+
+En `0x0001EBCC`, dans l'étape 0 :
+
+```
+0001ebcc  r3 = [r12 + 0x6F] ; si non nul -> remet le compteur a zero
+0001ebd8  r3 = [r15 + 0x19E0]            ; le mot de proprietes du coup courant
+0001ebdc  rlwinm. r0, r3, 0x12, 0, 0     ; bit 0x00002000
+0001ebe0  bne  -> sortie                 ;   present : pas de replay
+0001ebe4  rlwinm. r0, r3, 8, 0, 0        ; bit 0x00800000
+0001ebe8  beq  -> sortie                 ;   absent  : pas de replay
+0001ebec  r5 = [r12 + 0x71]              ; images consecutives
+0001ebf4  r0 = [0x00114F44]              ; le seuil, 10
+0001ebf8  bge  -> on arme
+0001ec00  r5++ ; [r12 + 0x71] = r5
+0001ec18  r5 = r5 + [0x00114F40]         ; + 5
+0001ec3c  [0x00114F4C] = 1
+0001ec44  [r12 + 0x69] = r5 + 1          ; LE REMBOBINAGE
+0001ec5c  [r12 + 0x6D] = 1               ; ARME L'ETAPE 1
+0001ec68  [0x00581724] = 1
+```
+
+Et tout de suite après, il choisit **qui la caméra va suivre** : il recopie les
+positions des deux combattants de `+0x94` vers `+0x190`, teste le même bit
+`0x00800000` chez `r14` pour décider s'il faut échanger `r14` et `r15`, puis
+range le sujet en `[[0x0007515C] + 0x3BC]` et l'autre en `+0x3C0`. Le champ
+`+0x3B8` reçoit 0 ou 2 selon le bit `0x40000000` du sujet -- une variante de
+cadrage.
+
+### Et le bit 0x00800000 est une propriété du COUP
+
+`+0x19E0` a un seul écrivain dans tout le programme : `0x000432F8`, dans
+`FUN_000431F4` -- la fonction qui démarre un coup. Elle prend l'identifiant du
+coup, va chercher ses données dans la table de pointeurs `0x000B4368`, et en
+recopie le premier mot :
+
+```
+r14[0x678] = *proprietes_du_coup      ; 0x678 * 4 = 0x19E0
+```
+
+Donc le bit `0x00800000` n'est pas un état calculé pendant le combat : il est
+**déclaré dans la donnée du coup**. La fonction le reteste elle-même quelques
+lignes plus bas. Autrement dit, Sega marque dans la table des coups ceux qui
+méritent un replay -- les gros projetés qui envoient dans la paroi -- et le
+replay part dès que l'un d'eux tient dix images.
+
+### La chaîne entière, d'un bout à l'autre
+
+```
+donnee du coup, table 0x000B4368
+  -> FUN_000431F4 recopie le 1er mot en [combattant + 0x19E0]
+  -> 0x0001EBE4 : bit 0x00800000 tenu [0x00114F44] = 10 images
+  -> 0x0001EC44 : rembobinage = compteur + 5 + 1
+     0x0001EC5C : [r12+0x6D] = 1
+     0x0001ECC8 : le sujet suivi par la camera
+  -> etape 1, 0x0001EDE0 : DESARME les quatre taches du combat
+     ([0x00075124], [0x00075118], [0x00075110], [0x00075114]),
+     rembobine le tampon circulaire de 320 images (0x13F au repli),
+     pose le mode de camera 7 = S_REP_INIT
+  -> etapes paires 0x0001F080 : joue ; etapes impaires 0x0001EF24 :
+     rembobine encore, APRES avoir rappele 0x00027904 (l'init des parois,
+     qui remet le masque 0x005818B4 et le compteur 0x005818D9) -- il faut
+     bien remettre le mur debout pour le recasser devant la camera
+  -> 0x0001F2F4 : mode 9 = SR2GAME_INIT ; si [0x00581452] != 3 (pas un
+     super KO), REARME les quatre taches et le combat reprend
+  -> 0x0001C4D4, dans la routine du mode 9, appelle 0x0001B8A8 = mode 6, GAME
+```
+
+Et la paroi, elle, ne casse que sous un combattant portant déjà le bit
+`0x04000000` (`0x000467E4`). Le mur qui explose, la sortie de ring et le short
+replay sont trois faces du même instant.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
