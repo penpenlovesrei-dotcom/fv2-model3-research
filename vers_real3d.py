@@ -62,6 +62,13 @@ ECHELLE_SOMMET = 2048.0        # 13.11
 ECHELLE_NORMALE = 4194304.0    # 2.22
 ECHELLE_UV = 8.0               # les coordonnees sont en 1/8 de texel
 
+# LES MORCEAUX D'UNE PAROI QUI CASSE : quel groupe porte quel identifiant
+# d'objet. Le dessin du jeu lit l'identifiant en `+0xE` de chaque entree de
+# morceau et va chercher `[0x8C1C03EC + 4 + id*4]` ; les quatre qui dessinent
+# quelque chose tombent sur les quatre premiers groupes de l'entree MDL. Les
+# autres identifiants sont des terminateurs.
+MORCEAUX = {0: 5, 1: 6, 2: 7, 3: 8}
+
 # Formats de texture du Model 3, d'apres l'en-tete de r3d_raster.cpp :
 # 0 RGB5 plus un bit de transparence, 7 RGBA4.
 FORMAT_RGB5 = 0
@@ -508,10 +515,23 @@ def convertit(nom, indice_mdl, anneau=False):
 
     mots = []
     triangles = []          # (place, miroir_u, miroir_v, [(pos, normale, u, v) x3])
-    for g in grs:
+    for gi, g in enumerate(grs):
         for en, rub, som in g["parties"]:
             mobile = en["index_texture"] in E.TEX_EMETTEUR + E.TEX_FAISCEAU
-            if anneau and not E.garde(b, en, hauteurs):
+            # LES GROUPES 0 A 3 SONT LES MORCEAUX DE PAROI, et le filtre du ring
+            # les ecartait. Lus le 23 octobre 2026 dans la RAM Dreamcast : la
+            # table d'objets `0x8C1C03EC` est consultee par le dessin en
+            # `[table + 4 + id*4]`, et les enfants des identifiants 5, 6, 7 et 8
+            # tombent aux offsets 0, 0x23D0, 0x47A0 et 0x6B70 de l'entree MDL --
+            # soit, a l'en-tete de 0x18 pres, les groupes 0, 1, 2 et 3. Les
+            # identifiants 2, 3 et 9 sont des terminateurs : ils ne dessinent
+            # rien, et `9` est le plus frequent dans la liste de TEST.
+            #
+            # Leurs tetes sont dispersees et leurs rubans font mille unites : ce
+            # n'est pas une erreur. Chaque morceau porte sa propre matrice 3x4
+            # (borne : `0x00581A1C + i*0x1B4 + 0xD4`), donc son decalage vit
+            # dans son repere local, exactement comme le materiel le pose.
+            if anneau and gi not in MORCEAUX and not E.garde(b, en, hauteurs):
                 continue
             place = places[en["index_texture"]] if en["index_texture"] < len(places) else None
             # ColType 1 : le sommet porte sa couleur, il n'y a rien a eclairer.
@@ -532,7 +552,12 @@ def convertit(nom, indice_mdl, anneau=False):
             vs = [v[4] for v in som.values()] or [0.0]
             du = 2 * math.ceil(max(0.0, -min(us)) / 2.0)
             dv = 2 * math.ceil(max(0.0, -min(vs)) / 2.0)
-            quarts = (0, 1, 2, 3) if (anneau and mobile) else (0,)
+            # La replication aux quatre quadrants est le traitement du RING : ses
+            # emetteurs et ses faisceaux ne sont decrits qu'une fois et le jeu les
+            # pose aux quatre cotes. Elle ne vaut pas pour les MORCEAUX de paroi,
+            # que le jeu place lui-meme par la matrice 3x4 de chaque entree --
+            # les repliquer en donnerait seize au lieu de quatre.
+            quarts = (0, 1, 2, 3) if (anneau and mobile and gi not in MORCEAUX) else (0,)
             for quart in quarts:
                 for code, suite in rub:
                     # On marche sur la SUITE du ruban, pas sur R.triangles() :
@@ -571,7 +596,7 @@ def convertit(nom, indice_mdl, anneau=False):
                             coins.append(((rx, y, rz), (nx, ny, nz),
                                           u + du, v + dv, ombre))
                         triangles.append((place, mu, mv, coins,
-                                          (grs.index(g), quart), peinte, fcol))
+                                          (gi, quart), peinte, fcol))
 
     # UNE LISTE DE POLYGONES PAR GROUPE. Le groupe est l'objet du format
     # Dreamcast (voir rubans_dc.groupes) et devient ici l'unite que designe un
@@ -640,7 +665,18 @@ def convertit(nom, indice_mdl, anneau=False):
              "groupes": len(listes), "ambiante": 0.0,
              "peintes": sum(1 for t in triangles if t[5]),
              "eclairees": sum(1 for t in triangles if not t[5]),
-             "cylindre": cylindre}
+             "cylindre": cylindre,
+             # L'ordre des cles et la boite de chaque groupe, pour nommer les
+             # morceaux de paroi au port (voir MORCEAUX et morceaux.txt).
+             "ordre": ordre,
+             "boites": {cle: (
+                 min(c[0][0] for tr in lot for c in tr[3]),
+                 max(c[0][0] for tr in lot for c in tr[3]),
+                 min(c[0][1] for tr in lot for c in tr[3]),
+                 max(c[0][1] for tr in lot for c in tr[3]),
+                 min(c[0][2] for tr in lot for c in tr[3]),
+                 max(c[0][2] for tr in lot for c in tr[3]))
+                 for cle, lot in par_groupe.items() if lot}}
     return mots, listes, places, sheet, bilan, triangles
 
 
@@ -852,6 +888,24 @@ def main(args):
             # +-1500, +-2000 et +-2500, soit onze exemplaires espaces de 500.
             lignes.append("%d %d 0 -1 0 500 500 5" % (p["x"], p["y"]))
     (dossier / "anime.txt").write_text("\n".join(lignes) + "\n", encoding="ascii")
+
+    # LES MORCEAUX DE PAROI, pour le port. Une ligne par modele de morceau :
+    #     <identifiant> <xmin> <xmax> <ymin> <ymax> <zmin> <zmax>
+    # Le jeu lit l'identifiant en +0xE de chaque entree de morceau et dessine
+    # l'objet correspondant ; 9 est un terminateur et ne dessine rien. On
+    # designe le modele par sa BOITE et non par son rang, pour la meme raison
+    # que l'animation le designe par sa texture : rien ne garantit que le rendu
+    # construise les modeles dans l'ordre de la conversion.
+    lm = ["# id xmin xmax ymin ymax zmin zmax  (voir le README : la destruction des murs)"]
+    for cle in bilan.get("ordre", []):
+        gi = cle[0] if isinstance(cle, tuple) else cle
+        if gi not in MORCEAUX:
+            continue
+        pts = bilan["boites"].get(cle)
+        if not pts:
+            continue
+        lm.append("%d %.4f %.4f %.4f %.4f %.4f %.4f" % ((MORCEAUX[gi],) + pts))
+    (dossier / "morceaux.txt").write_text("\n".join(lm) + "\n", encoding="ascii")
 
     print("%s : entree MDL %d%s" % (nom, mdl, "  (--anneau)" if anneau else ""))
     print("  %d triangle(s), dont %d reprenant deux sommets du precedent (%.1f %%)"
