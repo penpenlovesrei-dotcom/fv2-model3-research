@@ -2014,6 +2014,40 @@ Un cycle de **500 images**, soit 8,3 secondes a 60 Hz. Et 500 est exactement la
 demi-hauteur de l'enveloppe du decor, qui va de -500 a +500 : le ring parcourt
 toute la hauteur du cylindre, puis reprend.
 
+**Ce qui bouge est le CYLINDRE, pas le ring.** Quatre sauvegardes prises en
+pleine animation donnent, en croisant la hauteur et le second compteur :
+
+| etat | hauteur | drapeau | `0x8C288528` | rapport |
+|---|---|---|---|---|
+| _1 | 107 | 1 | 4 922 | **46,0** |
+| _2 | 148 | 1 | 6 808 | **46,0** |
+| _3 | 269 | 1 | 12 374 | **46,0** |
+| _4 | 437 | 1 | 20 102 | **46,0** |
+
+Quatre sur quatre, sans reste : les deux compteurs repartent ensemble et
+avancent de 1 et de 46 par image, exactement comme le dit `0x8C048B34`.
+
+La racine `0x8C1C03EC` est une table de **onze pointeurs**, terminee par
+`0xFFFFFFFF`. L'objet que la routine translate est celui du creneau `+0x14`,
+et un objet a cette forme :
+
+    +0x00  genre        +0x04  enfant
+    +0x20  echelle x    +0x24  y        +0x28  z
+    +0x2C  frere
+
+ce qui est exactement ce que descend l'aide recursive de `0x8C048822`. Et
+l'enfant porte, a son offset `+0x18`, **une en-tete de partie Dreamcast** --
+le motif `(0x8xxxxxxx, 0x83xxxxxx)` que notre lecteur de rubans cherche dans
+`MDL_DAT.AFS`. Decodee :
+
+    PCW 808c002c, ColType 2, index de texture 2, zone 0x11B8 octets
+    les neuf flottants : 0,750 | 1,1,1,1 | 0,1,1,1
+
+La texture 2 est **l'enveloppe** : dans notre decoupage, le groupe 15, une
+seule partie, 119 sommets, rayon 1 000, hauteur de -500 a +500. Le cylindre
+glisse donc de toute sa hauteur en 500 images, puis reprend -- et c'est lui
+qui donne, vu du ring, l'illusion que le ring monte.
+
 **La preuve, prise a l'execution.** Rien de tout cela ne s'ecrit dans les
 donnees du disque -- l'image ne porte que huit fichiers, sans recouvrement. La
 valeur se lit dans une sauvegarde d'etat de Flycast, et `etat_flycast.py` le
