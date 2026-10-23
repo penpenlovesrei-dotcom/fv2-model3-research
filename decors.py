@@ -36,24 +36,44 @@ Champs releves :
     +0x68  0x000001FF, ou 0x010001FF pour TOWER et BUILDING
     +0x6C  3, identique pour les 27
 
-**Le champ qui tranche est +0x08.** La liste de 8 identifiants qu'il pointe a
-pour 4e entree la **geometrie propre du decor**, et c'est la que les deux
-versions divergent : sur arcade l'entree de TEST vaut `0x00000000`, sur
-Dreamcast `0x001800F0`. **TEST est le decor d'entrainement, et sa geometrie
-n'existe que sur Dreamcast.** L'arcade en porte tout le reste -- le nom,
-l'enregistrement entier, la camera, le brouillard, le bloc de 0x1F8.
+**Le champ qui tranche est +0x0C.** La liste de 8 identifiants qu'il pointe a
+pour 4e entree la **musique du decor**, et c'est la que les deux versions
+divergent : sur arcade l'entree de TEST vaut `0x00000000`, sur Dreamcast
+`0x001800F0`. L'arcade porte tout le reste -- le nom, l'enregistrement entier,
+la camera, le brouillard, le bloc de 0x1F8 -- mais pas la geometrie de TEST,
+qui n'est declaree nulle part de ce cote.
 
-Les genres se correspondent : arcade 0xA0/0x10 <-> DC 0x00F0 (geometrie de
-decor), 0xA0/0x2E <-> 0x03A9, 0xA0/0x2F <-> 0x04A9, 0xA1/0x0B <-> 0x00FF. Et
-l'enumeration complete du genre geometrie se lit en clair : arcade
+CORRIGE LE 23 OCTOBRE 2026. Cette docstring disait « la geometrie propre du
+decor ». C'est faux, et deux mesures le disent :
+
+  * le repartiteur Dreamcast `0x8C047C9E` lit le BAS OCTET de l'identifiant et
+    ne connait que trois genres -- `0xA9` effets sonores, `0xF0` MUSIQUE,
+    `0xFF`. Le creneau 3 de TEST vaut `0x001800F0` : genre `0xF0`, index 24 ;
+  * les treize indices employes par la table des decors sont tous des flux CRI
+    ADX valides dans `adx_dat.afs`, 44 100 Hz stereo, marque `(c)CRI` en
+    place. Celui de TEST, l'index 24, est le plus long de l'archive : 11,97 Mo.
+
+Les huit creneaux sont donc la BANDE-SON du decor : musique au 3, effets aux
+autres. Les creneaux 4 et 5, toujours par paire, ne sont pas la destruction
+non plus -- la Dreamcast ne les donne pas a TEST et son ring se detruit quand
+meme, et cinq decors a murs destructibles s'en passent aussi.
+
+Les genres se correspondent : arcade 0xA0/0x10 <-> DC 0x00F0 (musique),
+0xA0/0x2E <-> 0x03A9, 0xA0/0x2F <-> 0x04A9, 0xA1/0x0B <-> 0x00FF. Et
+l'enumeration complete du genre musique se lit en clair : arcade
 `0x000EC048`, 20 creneaux (0x00-0x13) ; Dreamcast `0x00102420`, **25 creneaux
-(0x00-0x18)**. La Dreamcast a ajoute 0x14 a 0x18, et TEST pointe sur le dernier.
+(0x00-0x18)**. La Dreamcast a ajoute 0x14 a 0x18, et TEST pointe sur le dernier
+-- son theme d'entrainement.
 L'arcade a 8 creneaux enumeres et inutilises : 0, 6, 7, 8, 9, 0xF, 0x11, 0x13.
 
 Resultat negatif a ne pas repayer : les identifiants `0x00A0xxxx` ne sont PAS
 des adresses de modele VROM -- deroules avec `model3d.py`, ils echouent des le
-premier polygone sur la norme de la normale de face. La resolution
-(genre, index) -> entree d'archive n'est **pas encore trouvee**.
+premier polygone sur la norme de la normale de face. C'etait le premier indice
+qu'ils ne designaient pas de la geometrie ; il a fallu le repartiteur pour le
+comprendre.
+
+QUESTION OUVERTE, et c'est la vraie : **ou un decor declare-t-il sa
+geometrie ?** Pas dans ces huit mots.
 
 Rien n'est code en dur ici : la table se trouve en cherchant le bloc de noms,
 puis un pointeur vers le premier d'entre eux. Les deux images s'obtiennent par

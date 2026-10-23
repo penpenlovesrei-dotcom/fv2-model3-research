@@ -1813,7 +1813,7 @@ elle, est mesurée. Les hitbox des lasers. Les deux animations du décor.
 le premier plan — c'est ce qui a fait croire plusieurs fois que le crochet ne
 se déclenchait pas.
 
-## Le decor dans le jeu : ce qui manque vraiment est le creneau 3
+## Le decor dans le jeu : le forcage du decor, et une erreur de lecture
 
 Mesure le 22 octobre 2026, en faisant tourner le decor `TEST` dans le port.
 
@@ -1836,10 +1836,9 @@ patchant le tireur :
     0007111C   stwu r1,-0x20(r1)   ->   li r3,<n>
     00071120   mflr r0             ->   blr
 
-**Ce qui manque a `TEST`, vu a l'ecran puis lu dans la donnee.** Le combat
-force sur `TEST` donne les combattants debout, leurs ombres, un plan blanc, et
-rien d'autre. Le `+0x08` de chaque enregistrement pointe huit identifiants de
-ressource :
+**Ce que `TEST` donne a l'ecran.** Le combat force sur `TEST` donne les
+combattants debout, leurs ombres, un plan blanc, et rien d'autre. Le `+0x0C` de
+chaque enregistrement pointe huit identifiants de ressource :
 
 |  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|---|
@@ -1847,11 +1846,47 @@ ressource :
 | WESTERN | a02e08 | a02e0c | a02e05 | **a01001** | a02e0d | a02e0e | a10b02 | 0 |
 | MUSEUM | a02e08 | a02e0c | a02e05 | **a0100a** | 0 | 0 | a10b03 | 0 |
 
-Les creneaux 0, 1, 2 et 6 sont **identiques pour tous les decors** : ce sont
-les ressources partagees. Le creneau **3 est la geometrie propre**, et pour
-`TEST` il vaut zero. **Le ring absent, c'est exactement ce zero**, et rien
-d'autre ne manque -- la physique du sol, elle, est deja la : les combattants
-tiennent debout.
+### CORRECTION du 23 octobre 2026 : ces huit creneaux sont SONORES
+
+Cette page a longtemps dit que le creneau 3 etait « la geometrie propre » et
+que le ring absent etait exactement ce zero. **C'est faux**, et la preuve etait
+deja dans cette meme page, quelques sections plus haut.
+
+Le repartiteur Dreamcast `0x8C047C9E` extrait le **bas octet** de
+l'identifiant et n'accepte que trois genres :
+
+    cmp/eq #0xA9   effets sonores   -> anneau de commandes vers l'AICA
+    cmp/eq #0xF0   MUSIQUE          -> 0x8C0479E8, lit adx_dat.afs
+    cmp/eq #0xFF   une chaine ecrite a la main
+
+Le creneau 3 de `TEST` sur Dreamcast vaut `0x001800F0` : genre `0xF0`, index
+**24**. Et [la resolution des identifiants](#la-résolution-des-identifiants-de-ressource)
+dit deja que les treize indices employes par la table des decors sont tous des
+flux CRI ADX valides, celui du decor d'entrainement -- l'index 24 -- etant le
+plus long de l'archive, 11,97 Mo.
+
+Cote borne, les huit creneaux sont tous en `0x00A0….` ou `0x00A1….`, exactement
+le prefixe des identifiants passes a `FUN_00007510`, le distributeur de sons --
+celui qui joue `0x00A02E01` quand une armure casse.
+
+**Les huit creneaux sont donc la bande-son du decor**, sur les deux machines :
+musique au 3, effets aux autres. `TEST` n'a pas de musique sur la borne, voila
+tout. Lui donner un « vrai creneau 3 » lui donnerait sa BGM, pas son ring.
+
+Les creneaux 4 et 5, qui vont toujours par paire, ne sont pas davantage la
+destruction : la Dreamcast ne les donne pas non plus a `TEST`, et son ring se
+detruit ; ils manquent aussi a ROOM_00, GREAT_BM, STORE, CAPSULE et MUSEUM,
+qui ont tous des murs destructibles.
+
+**Ou un decor declare-t-il sa geometrie reste donc une question ouverte**, et
+c'est la vraie question. Ce qui est certain est que ce n'est pas dans ces huit
+mots.
+
+**Comment l'erreur a tenu si longtemps.** Les trois premiers creneaux sont
+identiques partout, le quatrieme est unique par decor, et celui de TEST vaut
+zero pendant que son ring manque a l'ecran. La correlation etait parfaite. Elle
+n'a jamais ete verifiee contre le repartiteur, qui etait pourtant lu et
+consigne dans cette meme page.
 
 **D'ou l'injection ADDITIVE.** Plutot que de remplacer la scene du jeu, le
 port construit la sienne, puis, quand l'octet du decor vaut celui qu'on vise,
