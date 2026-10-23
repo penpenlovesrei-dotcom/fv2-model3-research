@@ -2137,85 +2137,113 @@ cela ne donne que des eclats parasites, et ni mur ni chute. **Une liste n'est
 pas transposable.** Il faudra lire ce que les entrees 08, 06, 05 et 04 vont
 chercher, et leur donner la geometrie du ring.
 
-### La hitbox de TEST n'etait pas mal dimensionnee : elle etait factice
+### La hitbox de TEST : lue dans le code, et elle etait deja juste
 
-Les combattants butaient bien avant les faisceaux, alors que sur Dreamcast ils
-vont jusqu'a eux. La tentation etait de conclure a une erreur d'echelle de la
-conversion et d'appliquer un facteur. C'eut ete faux.
+*Repris le 23 octobre 2026, Ghidra ouvert sur `foo.bin`. Ce qui suit remplace
+une explication fausse : trois hypotheses avaient ete bâties sur des donnees
+voisines sans jamais lire la routine qui borne le combattant.*
 
-**Ou vit l'arene.** Le champ `+0x24` d'un decor pointe une structure dont la
-fonction `0x00027D2C` parcourt les enregistrements a partir de `+0x18`, par pas
-de `0x20` (`addi r25,r3,0x18` et `li r17,0x20`). Lus des deux cotes :
+**L'enceinte est un CARRE, de demi-cote `fiche_decor + 0x30`.** Elle s'applique
+au X du combattant (`+0x94`) et a son Z (`+0x9C`).
 
-    DC    TEST   0.050 -0.050  1.183 -1.083  0.050  0.050  1.183 -1.083 ...
-    borne TOWER  0.050 -0.050  1.183 -1.083  0.050  0.050  1.183 -1.083 ...
-    borne TEST   0.010  0.020  0.030  0.040  0.050  0.060  0.070  0.080 ...
+| adresse | role |
+|---|---|
+| `0x00046A60` | pour chacun des 28 points du corps (`+0xDBC`, rayons en `+0xB3C`), distance aux quatre plans `±demi_cote`. Les bits de contact vont en `+0xE8C/E90/E98/E9C`, les points en `+0xE38..+0xE64`. Ecretage dur du X et du Z quand `+0x70 & 0x400000`. |
+| `0x000446D4` | si `|X| <= D` **et** `|Z| <= D`, le combattant est sur le sol (bit 0x8000 efface) ; sinon Y descend de `profondeur_chute`. |
+| `0x0001809C` | recopie `fiche+0x30 -> 0x005813F8` et `fiche+0x34 -> 0x005813FC` a chaque changement de decor. |
 
-**L'arene de TEST sur Dreamcast est identique a celle de TOWER sur la borne**,
-sur **120 flottants exactement** -- 480 octets --, et les deux ne divergent
-ensuite que parce que la structure du decor suivant commence. Celle de TEST sur
-la borne est une rampe 0,01 0,02 0,03 : un bouche-trou, comme sa geometrie
-absente et ses comportements vides. Elle diverge de TOWER des le premier
-flottant.
+Il n'y a pas d'autre enceinte : quand un plan n'est pas touche, `0x00046F68`
+se contente d'effacer le point de contact. Aucune liste de murs, aucune forme
+par decor.
 
-La verification de longueur tombe juste : les structures sont espacees de
-`0x1F8` = 504 octets, et `0x18 + 480 = 504`. L'arene occupe exactement la fin
-de chacune.
+**La Dreamcast porte le meme 5,0.** Sa table de fiches est en `0x8C117638`,
+pas de `0x70`, vingt-sept fiches, meme structure et meme ordre que la borne
+(`0x0007516C`, table de pointeurs `0x0008D118`).
 
-**Ce que la boite de collision n'est pas.** Les quatre flottants que le code
-inverse (`fres`) en `0x000279AC` -- 0,400, 0,823, 0,433, 0,850 -- sont
-**identiques sur les deux machines et pour tous les decors**. Ce n'est donc pas
-une donnee de decor, et ce n'est pas la l'arene. De meme, le `+0x38` de
-l'enregistrement est range en `0x00581770`, qui n'est **jamais lu** : le
-changer ne pouvait rien faire, et ne l'a rien fait.
+| champ | borne TEST | DC TEST | DC TOWER |
+|---|---|---|---|
+| `+0x30` demi-cote | **5,0** | **5,0** | 5,0 |
+| `+0x34` chute | 0 | 99,99 | 99,99 |
+| `+0x18` routine | **0** | **`0x8C048878`** | `0x8C048540` |
 
-**Et deux champs, eux, manquaient vraiment.** Compare champ par champ,
-l'enregistrement de TEST ne differe de celui de la Dreamcast que par la
-profondeur de chute (`+0x34`, 99,99 contre 0 -- la valeur de DAM et TOWER, les
-decors a chute longue) et par le `+0x38` (2,800 contre 2,700). Le premier
-corrige, l'ejection donne une vraie chute.
+Le `5,0` est identique au bit pres. **La hitbox du port etait donc deja celle
+de la Dreamcast**, et il n'y avait rien a y corriger.
 
-**La lecon.** Trois symptomes -- pas de chute, traversee des murs, blocage trop
-tot -- avaient une seule cause : la borne porte le decor TEST en facade, avec
-des donnees de remplissage partout ou la Dreamcast a les vraies. Mesurer a
-l'ecran aurait fait inventer un facteur d'echelle pour compenser une arene
-inexistante, et tout le reste serait devenu faux.
+**La geometrie le confirme.** Dans `export_decor/TEST/TEST.obj`, mesure par
+groupe :
+
+| groupe | rayon | ce que c'est |
+|---|---|---|
+| grp08 | 0 a **4,781** | le disque du sol |
+| grp10 | 5,889 | huit plots |
+| grp11-14 | 5,865 a 8,555 | les deflecteurs, quatre etages |
+| grp04-07 | 8,281 a 9,565 | les faisceaux, quatre etages |
+| grp15 | 980 a 1000 | l'enveloppe |
+
+Le disque du sol a un rayon de 4,781 : c'est le cercle inscrit du carre `±5,0`.
+Le combattant s'arrete au bord du sol visible — pas aux faisceaux, qui sont a
+8,3 et ne sont pas la limite du ring, **sur Dreamcast non plus**.
+
+**Trois hypotheses tombees, et pourquoi.** Le `+0x38` est range en
+`0x00581770`, qui n'est jamais lu. Le bloc `+0x24` est parcouru par
+`0x00027D2C` qui en tire trente-deux matrices de dessin : c'est le placement
+des objets du decor, pas une collision. Et le compteur de `0x005818D9` reste a
+zero sur TOWER aussi, ou les murs marchent : ce n'etait pas un compteur de
+parois.
+
+**La lecon.** Quatre essais de suite ont patche une donnee choisie par
+ressemblance, puis mesure a l'ecran. Ouvrir le decompilateur et remonter de la
+donnee vers son lecteur a donne la reponse en six requetes. Lire par fenetres
+de vingt instructions autour d'une adresse, c'est deviner en ayant l'air de
+lire.
+
+**Ce qui manquait vraiment** tient en deux champs de la fiche : la profondeur
+de chute `+0x34` (corrigee, l'ejection donne une vraie chute) et la routine
+par image `+0x18`, a zero sur la borne.
 
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
 
-Trois points, mesures mais non traites, a reprendre quand la geometrie sera
-portee.
+Trois points. Deux sont regles depuis la lecture du 23 octobre, le troisieme
+reste ouvert.
 
-**1. Les hitbox des murs.** Rien a extraire de la Dreamcast : le bloc `+0x20`
-de `TEST` est le bloc **par defaut**, partage par vingt et une des vingt-sept
-scenes des deux cotes. L'arcade le porte deja ; celui de son `TEST` est ce
-defaut dont une section a ete ecrasee par une rampe `0,01 ; 0,02 … 0,24`
-(416 octets sur 504 identiques au defaut). La correction est de recopier le
-bloc de `GREAT_BM` sur celui de `TEST` : 504 octets, meme endianness.
+**1. Les hitbox des murs : regle.** Voir la section precedente. L'enceinte est
+le carre `±fiche+0x30`, la borne porte deja le bon `5,0`, et le bloc `+0x20`
+n'est pas une collision. Rien a recopier, rien a mesurer.
 
-*Prealable* : que ce bloc SOIT la collision reste non prouve. C'est une famille
-de triplets de plans normalises (±0,05, ±1,083, ±0,05). A trancher par la
-mesure en jeu avec `mem.py` — entrer dans un mur et regarder la position se
-faire ecreter — pas par la lecture.
+**2. La montee du ring, ou la descente du cylindre : faite.** Voir
+[L'animation du ring d'entrainement](#lanimation-du-ring-dentrainement-lue-exactement).
 
-**2. La destruction des lasers avec les deflecteurs.**
-**3. La montee du ring, ou la descente du cylindre.**
+**3. La destruction des lasers avec les deflecteurs : ouverte, et ce n'est PAS
+dans `+0x18`.** La routine `0x8C048878` a ete lue en entier, de son prologue a
+son `rts` en `0x8C048B70`, soit 380 instructions. Elle ne porte que **trois**
+branchements conditionnels :
 
-Les deux vivent dans la fonction de mise a jour du decor, champ `+0x14`. Celle
-de `TEST` est `0x8C048878`, la plus lourde des dix-sept : elle sauve `r8`-`r14`
-**et** `fr12`-`fr15`, lit un compteur en `0x8C1E6354`, teste le bit
-`0x04000000` de `[0x8C1F56FC]`, appelle `0x8C0B8640` qui rend un flottant, et
-le compare a une table de flottants en `0x8C048918`.
+    0x8C0488A4   tst 0x04000000, [0x8C1F56FC]   -> saute le scintillement
+    0x8C0488DC   tst [0x8C110FD0]               -> signe de l'ascenseur
+    0x8C048B2C   tst 0x04000000, [0x8C1F56FC]   -> gele le compteur
 
-Ce n'est pas de la donnee : c'est du SH-4 a **reimplementer** en PowerPC.
-L'arcade a le meme crochet — seize fonctions de decor au meme champ, le creneau
-de `TEST` a zero — donc la place est prete a la recevoir.
+Tout le reste, de `0x8C048968` a `0x8C048B24`, est une liste de dessin
+**figee** : empiler, translater d'une constante prise dans le pool
+`0x8C048B84`, tourner, dessiner `[0x8C1C03EC + 0x14]`, depiler. Aucun etat de
+destruction n'y est teste, aucun modele n'y est echange.
 
-**Ordre conseille** : ne pas bloquer le portage de la geometrie la-dessus. Le
-decor est jouable et correct avec la geometrie et le bloc par defaut ; les
-animations se branchent ensuite sur un seul pointeur.
+La destruction vit donc ailleurs — vraisemblablement dans le systeme generique
+de parois, celui que `0x00046A60` alimente avec les quatre points de contact
+`+0xE38..+0xE64`. C'est de ce cote qu'il faut remonter, pas dans la routine de
+decor.
+
+**Les trois crochets de decor**, pour memoire, ne sont pas `+0x14` :
+
+| champ | appele par | quand |
+|---|---|---|
+| `+0x10` | `0x000182CC` | sans condition |
+| `+0x18` | `0x000183CC` | si `0x005814B4 & 1` |
+| `+0x1C` | `0x00018374` | si `0x005814B4 & 2` |
+
+Chacun n'est appele que s'il est non nul. Le creneau `+0x18` de `TEST` est a
+zero sur la borne : la place est prete a recevoir le portage.
 
 ---
 
