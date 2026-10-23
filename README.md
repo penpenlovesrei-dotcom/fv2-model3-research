@@ -2201,6 +2201,76 @@ lire.
 de chute `+0x34` (corrigee, l'ejection donne une vraie chute) et la routine
 par image `+0x18`, a zero sur la borne.
 
+### La hitbox, verifiee des deux cotes, puis elargie a dessein
+
+*Clos le 23 octobre 2026.*
+
+La lecture de la section precedente a ete **verifiee par la mesure**, sur les
+deux machines.
+
+**La table des fiches de la Dreamcast, avec les noms.** Le champ `+0x04` pointe
+le nom, ce qui identifie chaque fiche sans supposition. Dans une sauvegarde
+d'etat prise en plein combat :
+
+| n | nom | `+0x30` |
+|---|---|---|
+| 0 | **TEST** | **5,000** |
+| 1 | WESTERN | 5,000 |
+| 10 | TOWER | 5,000 |
+| 2 a 18 | les autres jouables | 5,000 |
+| 19 a 26 | ADV_*, SELECT | 0,000 |
+
+Les dix-neuf decors jouables partagent le meme `5,0`, et la fiche 0 s'appelle
+litteralement `TEST`.
+
+**Les globaux vivants de la Dreamcast.** La borne range `fiche+0x30`, `+0x34`
+et `+0x38` cote a cote en `0x005813F8`. La Dreamcast fait pareil, et on les
+trouve en les cherchant comme un **couple** plutot qu'un par un :
+
+    0x8C1E62F0 = 5,00     le demi-cote du ring
+    0x8C1E62F4 = 99,99    la profondeur de chute
+    0x8C1E62F8 = 2,80     le recul de camera
+
+**Les quatre mesures, concordantes :**
+
+| ou | quoi |
+|---|---|
+| fiche `TEST` de la DC, `+0x30` | 5,000 |
+| global vivant `0x8C1E62F0`, sauvegarde sur TEST | 5,000 |
+| combattant DC colle au mur, meme sauvegarde | **X = -4,574** |
+| combattant du port au meme mur | **X = -4,645** |
+
+Sept centiemes d'ecart, soit une difference de pose. **Le port portait deja la
+hitbox de la Dreamcast.**
+
+**L'echelle de la conversion, verifiee elle aussi.** La borne fournit sa propre
+regle graduee : le plan bouche-trou fait `x -6..6` et `z -6..6` pour une arene
+de `±5`. `VF3_ECHELLE=1` imprime une fois la boite de chaque modele injecte,
+telle que le moteur la decode :
+
+| modele | ce que c'est | etendue decodee |
+|---|---|---|
+| 29 | le sol | rayon **4,781**, x -4,629..4,629 |
+| 27 | les plots | rayon 5,889 |
+| 11-26 | les deflecteurs, 4 etages x 4 cotes | panneaux plats a x et z = **±6,000** |
+| 30-45 | les faisceaux, 4 etages x 4 coins | ±5,698 a ±6,841 |
+| 28 | la jupe | rayon 10,115 |
+| 10 | l'enveloppe | rayon 1000 |
+
+Au centieme pres les valeurs du fichier source : **aucune erreur d'echelle**.
+
+**L'ecart assume.** Le ring VISIBLE est plus large que l'enceinte -- panneaux a
+6,0, enceinte a 5,0 -- donc le combattant s'arrete un metre avant les
+deflecteurs. C'est vrai sur Dreamcast aussi. Ce n'est pas ce qui est voulu ici,
+et l'enceinte a donc ete portee a **5,9**, le contact avec les panneaux. A 6,0
+le combattant entrait dedans.
+
+    avant   X = -4,645        apres   X = -5,567
+
+**Cette valeur ne vient d'aucune donnee** : elle a ete choisie a l'oeil, et le
+commentaire du code le dit en toutes lettres pour que personne ne la reprenne
+pour une fidelite retrouvee. `VF3_RING=<valeur>` la change sans recompiler.
+
 ## La machine a etats du combat, sous les noms de Sega
 
 *Releve le 23 octobre 2026.*
@@ -2246,9 +2316,33 @@ les vingt images. `--modes` date la chronologie :
 C'est la bonne facon de reprendre ce chantier : plus aucune mesure n'a besoin
 d'un essai a la main.
 
-### Le sol blanc : ce qui est elimine, et la piste qui reste
+### Le sol blanc : c'etait le plan bouche-trou de la borne
 
-Lu dans le code, et chacune de ces pistes est **fermee** :
+*Clos le 23 octobre 2026.*
+
+**Ce que c'etait.** La borne dessine sous les combattants un carre plat de
+douze unites de cote au niveau zero -- un seul maillage, six sommets, modele
+**`0x860542`** en VROM. Sur un decor normal la geometrie du decor le cache ;
+sur `TEST`, dont le creneau de geometrie vaut zero, rien ne le cache.
+
+**Pourquoi seulement dans trois sous-etats.** Le tampon de profondeur est vide
+par NIVEAU de priorite, et un niveau superieur repeint ceux d'en dessous.
+Releve sur un match entier, decor 0 :
+
+| sous-etat | notre viewport | le plan | ce qu'on voit |
+|---|---|---|---|
+| `READY_DSP`, `FIGHT_DSP` | pri 2 | pri 1 | on le recouvre |
+| `SET_DSP` | pri 1 | pri 1 | meme passe, et il gagne |
+
+Et il gagne a juste titre : il est a `y = 0`, notre sol Dreamcast va de -0,04 a
+-0,14, donc **dessous**.
+
+**La correction.** On le retire par sa FORME et non par son adresse -- un
+modele d'un seul maillage, six sommets, tous au meme `y`, tenant dans huit
+unites. Ni un combattant, ni une ombre, ni une piece du ring n'a cette forme,
+et les ombres sont d'autres modeles : elles restent.
+
+**Sept pistes fermees en chemin**, qu'il ne faut pas reprendre :
 
 | piste | ce que dit le code |
 |---|---|
@@ -2257,22 +2351,20 @@ Lu dans le code, et chacune de ces pistes est **fermee** :
 | l'alpha de noeud | nos noeuds valent `w0 = 0x12`, sans le bit 3 de LOD : `a = clamp(100000 * lod_scale, 0, 1) = 1`. |
 | la couche | `in_layer` veut `!poly_alpha && alpha >= 1` pour la couche 0, et notre sol remplit les deux. Il est **opaque**, et `base[at].a = 1` recouvre ce que `fog_layers` avait peint. |
 | le tronconnage | il se fait contre NOTRE viewport, a camera fixe. |
-| la geometrie | aucun sommet entre les rayons 11 et 900 : les quatre emetteurs et leurs faisceaux de 1024 unites ne sont pas dans la scene convertie. L'enveloppe est un tube pur (rayon minimal 980). |
-| `scene.blank` | jamais pose. |
+| la geometrie | aucun sommet entre les rayons 11 et 900 : les quatre emetteurs et leurs faisceaux de 1024 unites ne sont pas dans la scene convertie. L'enveloppe est un tube pur. |
+| le budget de noeuds | `NODE_BUDGET` vaut 200 000 par scene et notre parcours passe apres celui du jeu -- mais instrumente, le compte de nos modeles ne baisse **jamais** de 46. |
 
-**Ce que la sonde a montre.** Avec `VF3_DIAG_ROUGE`, tout l'injecte sort en
-rouge. Dans `ROUND_MASK` et `SET`, une bande a bord net couvre le bas de
-l'ecran et elle reste **blanche** : notre sol n'est pas dessine la, et le bord
-est la jupe du cylindre, qui lui est bien rouge.
+**Ce qui a tranche.** `VF3_DIAG_ROUGE` fait sortir tout l'injecte en rouge pur.
+Le sol blanc restait blanc : il n'etait pas de nous. Une seule image a suffi.
 
-**La piste en cours.** `SceneBuilder::NODE_BUDGET` vaut 200 000 noeuds **par
-scene**, `visits` est remis a zero une fois par `build()`, et notre parcours
-passe **apres** celui du jeu. Un cycle ou une scene lourde du cote du jeu
-epuise donc le budget avant nos noeuds, et les derniers de notre chaine
-tombent. C'est la seule chose de la chaine qui depende de l'etat du jeu et qui
-puisse faire disparaitre **un** modele sur quarante-six. A verifier en
-imprimant `visits` avant et apres notre parcours.
+### Le bandeau en haut a gauche : le nom du decor
 
+Un bloc de tuiles de police apparait en haut a gauche pendant la presentation.
+Il est **identique avec et sans injection**, et sur `TOWER`, au meme instant et
+au meme endroit, c'est le **bandeau du nom de decor** qui s'affiche. Le champ
+`+0x04` de la fiche pointe le nom : `'TEST'` pour la fiche 0, `'TOWER'` pour la
+10. L'image du nom de `TEST` n'existe pas dans la borne -- un trou de la
+facade, comme sa geometrie absente. Rien a voir avec le portage.
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
@@ -2280,9 +2372,14 @@ imprimant `visits` avant et apres notre parcours.
 Trois points. Deux sont regles depuis la lecture du 23 octobre, le troisieme
 reste ouvert.
 
-**1. Les hitbox des murs : regle.** Voir la section precedente. L'enceinte est
-le carre `±fiche+0x30`, la borne porte deja le bon `5,0`, et le bloc `+0x20`
-n'est pas une collision. Rien a recopier, rien a mesurer.
+**1. Les hitbox des murs : regle, et valide a l'ecran.** L'enceinte est le
+carre `±fiche+0x30` ; la borne portait deja le `5,0` de la Dreamcast, verifie
+par quatre mesures, et le bloc `+0x20` n'est pas une collision. L'enceinte a
+ensuite ete portee a **5,9** a dessein, pour aller jusqu'aux deflecteurs. Voir
+[La hitbox, verifiee des deux cotes](#la-hitbox-verifiee-des-deux-cotes-puis-elargie-a-dessein).
+
+**1 bis. Le sol blanc : regle.** C'etait le plan bouche-trou de la borne,
+modele `0x860542`. Voir sa section.
 
 **2. La montee du ring, ou la descente du cylindre : faite.** Voir
 [L'animation du ring d'entrainement](#lanimation-du-ring-dentrainement-lue-exactement).
