@@ -2877,6 +2877,130 @@ dans la table des coups, pas au jugé.
 
 ---
 
+## Les 41 caméras de Fighting Vipers 2, sous les noms de Sega
+
+Je cherchais la caméra du mur qui explose en tâtonnant dans 41 routines. Le
+binaire en porte la **liste des noms en clair**, juste après celle des états de
+combat, et elle compte exactement 41 entrées — autant que la table de
+`0x0001AD2C`. Mode 0 = `FIX` :
+
+```
+ 0 FIX            11 REPLAY          22 SEL_CAMERA_INIT   33 RESULT
+ 1 TEST           12 ADV_REP_INIT    23 SEL_CAMERA        34 NAME ENTRY INIT
+ 2 SET_INIT       13 ADV_REPLAY      24 SIC_INIT          35 NAME ENTRY
+ 3 SET            14 VIC_INIT        25 SIC               36 PROTO1_INIT
+ 4 SET2GAME       15 VICTORY         26 SUPER_KO_INIT     37 PROTO1
+ 5 GAME_INIT      16 LOSE_INIT       27 SUPER_KO          38 PROTO2_INIT
+ 6 GAME           17 LOSE            28 DEMO_INIT         39 PROTO2
+ 7 S_REP_INIT     18 CONT_INIT       29 DEMO              40 RESET
+ 8 S_REPLAY       19 CONTINUE        30 NAGE_CAM_INIT
+ 9 SR2GAME_INIT   20 END_INIT        31 NAGE_CAMERA
+10 REP_INIT       21 ENDING          32 RESULT INIT
+```
+
+La liste se vérifie toute seule sur ce qui était déjà décodé :
+
+- `0x0000E760` pose le mode 14 en même temps que le sous-état 19 : **VIC_INIT**,
+  la caméra de victoire. Juste.
+- l'étape `SKO_TRANS_WAIT` pose le mode 26 : **SUPER_KO_INIT**. Frédéric l'avait
+  dit en voyant l'écran — « c'est la caméra du super KO » — et Sega le nomme
+  ainsi. La chaîne que j'avais remontée (`0x0058FDA6`, les huit étapes `SKO_*`,
+  le bit `+0x5DD3` du coup fatal) décrit bien quelque chose de réel, mais c'est
+  le super KO, pas le mur.
+- l'étape `SKO_IMAGE_DISP` pose le mode 6 : **GAME**. La cinématique rend la
+  main à la caméra de combat.
+- le mode 30 est posé par une **commande de script de coup** (`0x0004259C`,
+  l'interpréteur fait avancer son pointeur de 8 et sauve le mode précédent en
+  `+0x379`, le combattant en `+0x380`) : **NAGE_CAM_INIT**, la caméra de
+  projection. C'est le seul site de l'interpréteur qui touche à la caméra.
+
+## La caméra du mur qui casse : c'est le SHORT REPLAY
+
+Trois modes, 7, 8 et 9 : `S_REP_INIT`, `S_REPLAY`, `SR2GAME_INIT`. Le dernier
+nom dit tout — *short replay to game*. Contrairement au super KO, qui sort vers
+`VIC_INIT`, celui-là **rend la main au combat**, donc il arrive en pleine
+manche. C'est ce qu'on voit sur Dreamcast juste après l'impact.
+
+Deux entrées posent le mode 7, et ce sont des routines de tâche (`[r12] = 1`,
+`[r12+4]` = l'entrée — le protocole habituel) :
+
+```
+0001ee9c  r8 = [r12 + 0x44]          ; l'index d'enregistrement courant
+0001eea8  r9 = [r12 + 0x69]          ; combien d'images remonter
+0001eeb0  boucle: r8-- ; si r8 < 0 -> r8 = 0x13F
+0001eec8  [r12 + 0x50] = r8          ; le point de depart du replay
+0001eef8  [[0x0007515C] + 0x38D]++   ; compteur de short replays
+0001eefc  li  r3, 7
+0001ef00  stb r3, 0xe2(r5)           ; S_REP_INIT
+0001ef08  [r12] = 1
+```
+
+`0x13F` = 319 : c'est le **rembobinage circulaire du tampon de 320 images**, le
+même tampon que remplit l'enregistreur `0x0001E708` (qui y recopie image par
+image, entre autres, les deux bits d'armure `+0xF44 & 0x30`). Le short replay
+rejoue donc les N dernières images sous une autre caméra, `N` étant
+`[r12 + 0x69]`.
+
+La seconde entrée, `0x0001EF24`, fait la même chose mais **appelle d'abord
+`0x00027904`** -- l'init du système de parois, celle qui remet le masque
+`0x005818B4` et le compteur de morceaux `0x005818D9`. Il faut bien : pour
+rejouer l'impact, le mur doit être remis debout avant d'être recassé devant la
+caméra. Les deux entrées posent aussi `[0x0058188F] = 1`, la première posant en
+plus `[0x0058FDB0] = 1`.
+
+La sortie est en `0x0001F2F4` : elle pose le mode 9, `SR2GAME_INIT`, puis teste
+`[0x00581452] == 3` -- la cause de fin de manche. Si c'est le super KO elle
+s'écarte ; sinon elle **réarme les quatre tâches du combat** (les blocs
+`[0x00075124]`, `[0x00075118]`, `[0x00075110]`, `[0x00075114]`, avec leurs
+points d'entrée) et le combat reprend. Puis, dans la routine du mode 9,
+`0x0001C4D4` appelle `0x0001B8A8`, c'est-à-dire le mode 6 : `GAME`.
+
+## Quand le mur casse, decode d'un bloc
+
+`0x000467E4` est le test par image du système de parois. `in_r12[0x30]`, soit
+`+0xC0`, est le masque -- celui que le port lit déjà :
+
+```
+(*combattant >> 0x1A) & 1          ; son bit 0x04000000 : il est HORS COMBAT
+&& |x| < demi_cote && |z| < demi_cote
+   -> masque |= [combattant + 0xE8C]    ; le bit de LA paroi qu'il touche
+```
+
+Donc une paroi ne casse **que** sous un combattant qui porte déjà le bit
+`0x04000000`. Le mur qui explose et la sortie de ring sont le même instant, pas
+deux événements.
+
+## CORRECTION : le bit 0x80000000 n'est pas la sortie de ring
+
+Je l'avais annoncé comme tel. `FIGHT_DSP`, décodé d'un bloc, dit autre chose :
+
+```
+0000c5fc  bl   0x00017d8c              ; une image de combat
+0000c604  r3 = [[0x0007511C]]          ; drapeaux J1
+0000c60c  rlwinm. r0, r3, 5, 0, 0      ; bit 0x04000000 : hors combat
+0000c610  bne  -> fin de manche
+0000c618  idem J2
+0000c650  r3 = [0x00581404] - 1        ; LE CHRONO
+0000c664  bgt  -> on continue
+0000c670  oris r3, r3, 0x8000          ; temps ecoule
+0000c678  [0x005813F0] = r3
+0000c67c  [0x0058FD9B]++               ;   -> JUDGE
+```
+
+`0x00581404` est le chronomètre et `0x80000000` de `0x005813F0` est le **temps
+écoulé**. La cause de manche 2 est donc un *time up*, ce qui explique la mesure
+faite sur la manche scriptée (`cause 2`, `tombe 0`, personne au tapis). Une fin
+de manche se décide ici par l'un des deux bits `0x04000000`, ou par le chrono.
+
+## Ce qui reste ouvert
+
+Qui arme la tâche du short replay, et qui écrit `[r12 + 0x69]`, le nombre
+d'images à remonter. C'est le dernier maillon : il dira si le mur casse d'abord
+et déclenche le replay, ou si le replay est armé par la même détection que le
+mur.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
