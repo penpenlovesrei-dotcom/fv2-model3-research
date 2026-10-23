@@ -2496,6 +2496,120 @@ son commentaire qu'elle lisait `[[0x00075124] + 0xC0]` et lisait en fait
 reste a zero meme sur TOWER » -- ne portait sur rien, et a fait abandonner la
 bonne piste pour la journee. Un commentaire n'est pas une mesure.
 
+### La Dreamcast fait pareil, verifie dans son code
+
+*Releve le 23 octobre 2026. La chaine ci-dessus avait ete lue sur la BORNE et
+branchee sans ouvrir le code Dreamcast -- un raccourci qu'il a fallu reprendre.*
+
+**Le consommateur**, en `0x8C0A8C8A`, trouve par la signature exacte de celui
+de la borne (`mov.b @(12,Rm),R0` suivi de `cmp/eq #2,R0`, deux sites dans tout
+le binaire) :
+
+    mov   #32,r13                 trente-deux tours
+    mov.b @(0xC,r14),r0           l'octet d'ETAT
+    cmp/eq #2,r0
+    bt    -> on ne dessine pas
+    mov.w @(0xE,r14),r0           l'IDENTIFIANT
+    r4 = [0x8C1C03EC + 4 + id*4]
+    jsr   0x8C027F0C              le dessine
+    r14 += 0x10                   entree suivante
+
+**La pose**, en `0x8C0A8418` :
+
+    fsub fr5,fr4          x -= pas
+    fmov fr4,@r4          entree[+0x00] = x
+    fmov fr6,@(4,r4)      entree[+0x04] = y
+    fmov fr7,@(8,r4)      entree[+0x08] = z
+    add  #16,r4           entree suivante, 0x10 octets
+    ...
+    r3 = [0x8C1F56C0]     la fiche de decor courante
+    fmov @(56,r3),fr4     fiche + 0x38, le meme champ que la borne
+    mov.b r0,@(0xc,r4)    l'etat mis a 1
+    r4 = [[0x8C1F56C4] + 8]   le son : CRENEAU 2 de la liste sonore
+    jmp  0x8C047C9E           le repartiteur de ressources
+
+**C'est le meme systeme sur les deux machines**, au registre pres : entrees de
+`0x10` octets, etat en `+0xC` avec 2 pour « plus dessine », identifiant en
+`+0xE`, meme champ `fiche+0x38`, et le son pris au creneau 2. Ce dernier point
+reconfirme au passage que les huit creneaux sont sonores.
+
+### Les morceaux de TEST existent, et ce sont cinq objets
+
+La liste d'objets de `TEST` sur Dreamcast est REELLE, la ou celle de la borne
+est du remplissage :
+
+    fiche TEST +0x24 = 8C114110   liste = 8C113FF2
+    0005 0009 0009 0009 0008 0009 0009 0009 0009 0009 0007 0009 0006 0009 ...
+
+Les identifiants indexent `0x8C1C03EC`, la table de onze pointeurs que la
+routine `+0x18` de `TEST` emploie deja -- le dessin y lit `[0x8C1C03EC + 4 +
+id*4]` :
+
+| id | pointeur | ce que c'est |
+|---|---|---|
+| 5 | `0x8C729EB0` | une variante |
+| 6 | `0x8C72C280` | une variante |
+| 7 | `0x8C72E650` | une variante |
+| 8 | `0x8C730A20` | une variante |
+| 9 | `0x8C731340` | **le morceau ordinaire**, de loin le plus frequent |
+
+La meme table porte en `+0x14` le cylindre que la routine de `TEST` anime, et
+en `+0x0C` un autre objet : on sait donc deja lire cette structure -- `+0x00`
+le genre, `+0x04` l'enfant, `+0x20..+0x28` l'echelle, `+0x2C` le frere, et
+l'enfant porte en `+0x18` une en-tete de partie Dreamcast.
+
+**Ce qui etait invente, et seulement ca.** Le branchement du port est fonde :
+c'est bien le mecanisme de la Dreamcast. Mais les eclats dessines etaient un
+panneau de deflecteur reduit au quart, choisi faute de mieux, alors que la
+Dreamcast a ces cinq modeles. C'est la seule chose a remplacer pour obtenir
+l'animation exacte.
+
+### Deux bits qui ne sont pas ceux qu'on croit
+
+Le masque `[[0x00075124] + 0xC0]` porte **deux** choses, et les confondre
+coute une passe :
+
+| bits | role |
+|---|---|
+| bas `1 2 4 8` | le simple CONTACT, pose par le OU de `0x00046924` |
+| hauts | les murs CASSES, testes un par un par `0x00027B70` |
+
+    0x40000000  angle 0x0000      0x10000000  angle 0x8000
+    0x20000000  angle 0xC000      0x08000000  angle 0x4000
+
+L'angle est en seizieme de tour sur 16 bits -- 0, 270, 180, 90 degres -- et
+`FUN_00027C04` le range en `0x005817FC` avant d'aligner les morceaux.
+
+Employer les bits bas faisait disparaitre la paroi **des qu'on la touchait**,
+sans casse et sans morceaux. Ce qui a mis sur la piste : sur `TEST`, masque a
+`00000002`, les deux portes de `0x00027AC4` OUVERTES, et pourtant le compteur
+de parois a zero -- donc `FUN_00027C04` n'etait jamais entree, donc le bit 2
+n'etait pas un bit de casse.
+
+*Non prouve a ce jour* : le sens de rotation pour les deux parois en x. On
+prend `0x4000` pour `x = -D` et `0xC000` pour `x = +D` ; une seule casse
+laterale tranchera.
+
+### Ou vivent les morceaux, trouve par leur forme
+
+Leur base est `r12`, le contexte d'une tache atteinte par pointeur depuis la
+table `0x001150CC` : alloue a l'execution, absent de l'image, et **mesure a
+zero** a la frontiere d'image. Rien a lire statiquement.
+
+Le port le cherche donc par la signature des entrees des que le masque cesse
+d'etre nul : huit de suite dont le x descend d'un pas constant de
+`2 x demi_cote / 32` et dont le `|z|` vaut le demi-cote. Une projection reelle
+sur `TOWER` a donne :
+
+    morceaux de paroi : base 0070F014  pas 0.3125  demi-cote 5.000
+       0  x 4.844  y 1.800  z -5.000  etat 0  id 1678
+       1  x 4.531  y 1.800  z -5.000  etat 0  id 1676
+       2  x 4.219  y 1.800  z -5.000  etat 0  id 1675
+       3  x 3.906  y 1.800  z -5.000  etat 0  id 1677
+
+Le pas vaut `2 x 5 / 32` au chiffre pres, et les identifiants sont exactement
+la liste d'objets de `TOWER`. La base est `[0x00075124] + 0xB14`.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
