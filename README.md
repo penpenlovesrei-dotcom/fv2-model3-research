@@ -2137,6 +2137,50 @@ cela ne donne que des eclats parasites, et ni mur ni chute. **Une liste n'est
 pas transposable.** Il faudra lire ce que les entrees 08, 06, 05 et 04 vont
 chercher, et leur donner la geometrie du ring.
 
+### La hitbox de TEST n'etait pas mal dimensionnee : elle etait factice
+
+Les combattants butaient bien avant les faisceaux, alors que sur Dreamcast ils
+vont jusqu'a eux. La tentation etait de conclure a une erreur d'echelle de la
+conversion et d'appliquer un facteur. C'eut ete faux.
+
+**Ou vit l'arene.** Le champ `+0x24` d'un decor pointe une structure dont la
+fonction `0x00027D2C` parcourt les enregistrements a partir de `+0x18`, par pas
+de `0x20` (`addi r25,r3,0x18` et `li r17,0x20`). Lus des deux cotes :
+
+    DC    TEST   0.050 -0.050  1.183 -1.083  0.050  0.050  1.183 -1.083 ...
+    borne TOWER  0.050 -0.050  1.183 -1.083  0.050  0.050  1.183 -1.083 ...
+    borne TEST   0.010  0.020  0.030  0.040  0.050  0.060  0.070  0.080 ...
+
+**L'arene de TEST sur Dreamcast est identique a celle de TOWER sur la borne**,
+sur **120 flottants exactement** -- 480 octets --, et les deux ne divergent
+ensuite que parce que la structure du decor suivant commence. Celle de TEST sur
+la borne est une rampe 0,01 0,02 0,03 : un bouche-trou, comme sa geometrie
+absente et ses comportements vides. Elle diverge de TOWER des le premier
+flottant.
+
+La verification de longueur tombe juste : les structures sont espacees de
+`0x1F8` = 504 octets, et `0x18 + 480 = 504`. L'arene occupe exactement la fin
+de chacune.
+
+**Ce que la boite de collision n'est pas.** Les quatre flottants que le code
+inverse (`fres`) en `0x000279AC` -- 0,400, 0,823, 0,433, 0,850 -- sont
+**identiques sur les deux machines et pour tous les decors**. Ce n'est donc pas
+une donnee de decor, et ce n'est pas la l'arene. De meme, le `+0x38` de
+l'enregistrement est range en `0x00581770`, qui n'est **jamais lu** : le
+changer ne pouvait rien faire, et ne l'a rien fait.
+
+**Et deux champs, eux, manquaient vraiment.** Compare champ par champ,
+l'enregistrement de TEST ne differe de celui de la Dreamcast que par la
+profondeur de chute (`+0x34`, 99,99 contre 0 -- la valeur de DAM et TOWER, les
+decors a chute longue) et par le `+0x38` (2,800 contre 2,700). Le premier
+corrige, l'ejection donne une vraie chute.
+
+**La lecon.** Trois symptomes -- pas de chute, traversee des murs, blocage trop
+tot -- avaient une seule cause : la borne porte le decor TEST en facade, avec
+des donnees de remplissage partout ou la Dreamcast a les vraies. Mesurer a
+l'ecran aurait fait inventer un facteur d'echelle pour compenser une arene
+inexistante, et tout le reste serait devenu faux.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
