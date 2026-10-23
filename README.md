@@ -2438,9 +2438,10 @@ En `0x00046924`, et c'est tout :
     stw    r0, 0xC0(r12)
 
 **Le masque des murs est `[[0x00075124] + 0xC0]`** -- `0x0070E5C0` a
-l'execution. Il recoit le OU des bits de contact quand le combattant porte le
-bit `0x04000000` de son mot d'etat et depasse un seuil de force : la
-projection contre la paroi.
+l'execution. Il recoit le OU des bits de paroi du combattant quand celui-ci
+porte le bit `0x04000000` de son mot d'etat et depasse un seuil de force : la
+projection contre la paroi. Ses quatre bits utiles sont **1, 2, 4 et 8** -- voir
+plus bas, la lecture de `rlwinm` s'y prend a l'envers tres facilement.
 
 ### 3. La reconstruction
 
@@ -2564,32 +2565,43 @@ panneau de deflecteur reduit au quart, choisi faute de mieux, alors que la
 Dreamcast a ces cinq modeles. C'est la seule chose a remplacer pour obtenir
 l'animation exacte.
 
-### Deux bits qui ne sont pas ceux qu'on croit
+### Les quatre bits de paroi sont 1, 2, 4 et 8 -- et comment lire `rlwinm`
 
-Le masque `[[0x00075124] + 0xC0]` porte **deux** choses, et les confondre
-coute une passe :
+*Une section de cette page a affirme le contraire pendant quelques heures le
+23 octobre 2026. Elle est corrigee ici, et l'erreur est gardee parce qu'elle se
+refera.*
 
-| bits | role |
-|---|---|
-| bas `1 2 4 8` | le simple CONTACT, pose par le OU de `0x00046924` |
-| hauts | les murs CASSES, testes un par un par `0x00027B70` |
+`0x00027B70` teste les bits un par un :
 
-    0x40000000  angle 0x0000      0x10000000  angle 0x8000
-    0x20000000  angle 0xC000      0x08000000  angle 0x4000
+    rlwinm. r0, r20, 0x1F, 0, 0   ->  FUN_00027C04 avec r18 = 0x0000
+    rlwinm. r0, r20, 0x1E, 0, 0   ->  r18 = 0xC000
+    rlwinm. r0, r20, 0x1D, 0, 0   ->  r18 = 0x8000
+    rlwinm. r0, r20, 0x1C, 0, 0   ->  r18 = 0x4000
 
-L'angle est en seizieme de tour sur 16 bits -- 0, 270, 180, 90 degres -- et
-`FUN_00027C04` le range en `0x005817FC` avant d'aligner les morceaux.
+**En numerotation PowerPC le bit 0 est le POIDS FORT**, et `rlwinm rA,rS,SH,0,0`
+met dans le bit 0 du resultat le bit `SH` de la source -- la rotation a gauche
+de `SH` amenant le bit `SH` en position 0. Pour `SH` = 31, 30, 29, 28 cela
+designe donc les bits 31 a 28, c'est-a-dire les **valeurs 1, 2, 4 et 8**.
 
-Employer les bits bas faisait disparaitre la paroi **des qu'on la touchait**,
-sans casse et sans morceaux. Ce qui a mis sur la piste : sur `TEST`, masque a
-`00000002`, les deux portes de `0x00027AC4` OUVERTES, et pourtant le compteur
-de parois a zero -- donc `FUN_00027C04` n'etait jamais entree, donc le bit 2
-n'etait pas un bit de casse.
+J'ai lu l'inverse et conclu a des bits hauts `0x40000000` et voisins. Le port
+a alors cesse de faire disparaitre la paroi -- ces bits-la ne sont jamais
+poses -- et Frederic l'a vu a l'ecran en une partie. **Ne pas y revenir.**
 
-*Non prouve a ce jour* : le sens de rotation pour les deux parois en x. On
-prend `0x4000` pour `x = -D` et `0xC000` pour `x = +D` ; une seule casse
-laterale tranchera.
+**Le masque ne porte donc qu'une chose.** `0x00046924` n'y fait le OU des bits
+de paroi du combattant que si celui-ci porte le bit `0x04000000` de son mot
+d'etat ET depasse un seuil de force : ce sont les murs casses, pas un contact.
 
+Les cotes viennent de `0x00046A60`, qui ecrit ses quatre points de contact
+dans cet ordre :
+
+| bit | point | paroi | angle range en `0x005817FC` |
+|---|---|---|---|
+| 1 | `+0xE38` | `z = -D` | `0x0000` |
+| 2 | `+0xE44` | `x = +D` | `0xC000` |
+| 4 | `+0xE50` | `z = +D` | `0x8000` |
+| 8 | `+0xE5C` | `x = -D` | `0x4000` |
+
+L'angle est en seizieme de tour sur 16 bits : 0, 270, 180 et 90 degres.
 ### Ou vivent les morceaux, trouve par leur forme
 
 Leur base est `r12`, le contexte d'une tache atteinte par pointeur depuis la
