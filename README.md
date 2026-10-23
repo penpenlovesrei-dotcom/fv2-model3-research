@@ -1870,6 +1870,45 @@ mais vont les chercher dans une planche qui ne les contient pas. A l'ecran :
 les vignettes de l'ecran de selection portant les bandes du ring, et des
 combattants tout noirs. La planche doit etre choisie **par maillage**.
 
+### Le ring dans le combat : huit sites a forcer, et l'echelle etait bonne
+
+Le 23 octobre 2026, le decor d'entrainement de la Dreamcast tourne dans le
+combat du port, avec les combattants dessus.
+
+**Forcer le decor demande huit patches, pas un.** L'octet `0x0058FD9F` a seize
+ecrivains. Le tireur `0x0007111C` n'en est qu'un, et il ne decide pas du decor
+d'un combat : avec lui seul patche, le combat partait sur `DAM`. Les sept
+autres chemins a couvrir sont des lectures indirectes, chacune relevee dans le
+binaire avant d'etre remplacee par `li rN,<n>` :
+
+    0007111C   stwu r1,-0x20(r1)      le tireur -> li r3,n ; blr
+    00072CD0   lbz r0,4(r11)          la fiche de combat, table en 0x00483744
+    00072FD8   lbz r0,0x27(r29)
+    000732EC   lbz r0,0x27(r31)
+    0000D2A0   lbz r3,-0x25c(r3)
+    0000D54C   lbz r3,-0x25b(r3)
+    000716B4   mr  r0,r30             le demarrage d'un combat
+    00071748   lbz r0,0x1460(r9)      le demarrage d'un combat
+
+Les ecrivains **en dur** sont laisses tranquilles -- l'attract pose 21, l'ecran
+de selection 26 -- parce que les ecraser rendait le decor de l'un avec le sol
+de l'autre.
+
+**Ce que l'ecran a appris, et qu'aucune mesure ne donnait.** L'etape
+intermediaire est celle qui a tout dit : le ring etait visible **pendant la
+demonstration** mais pas pendant le combat. Cela prouvait d'un coup que
+l'injection additive, la composition avec la camera du jeu et la planche par
+maillage marchaient toutes les trois, et que le seul defaut restant etait le
+choix du decor.
+
+**L'echelle est bonne, sans facteur.** Les faisceaux arrivent a hauteur de
+torse des combattants, le sol est plan, le ring est centre : l'unite de la
+Dreamcast est celle de la borne, et la conversion n'a besoin d'aucune mise a
+l'echelle. C'etait la derniere inconnue de la geometrie.
+
+**Reste a regarder** : le plan blanc que la borne dessine pour `TEST` est
+toujours la, sous le notre.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
