@@ -1969,6 +1969,63 @@ scene du rendu apres coup. Le code predit donc que le gel se reproduit **sans**
 notre geometrie. Et le piege nomme lui-meme sa cause : il suffit de guetter le
 mot de `0x00274A24` pour savoir lequel des six budgets a saute, et de combien.
 
+## L'animation du ring d'entrainement, lue exactement
+
+Le decor d'entrainement n'existe que sur Dreamcast, et son comportement tient
+dans une routine : le champ `+0x18` de son enregistrement vaut **`0x8C048878`**,
+la ou la borne a zero.
+
+**La pile de matrices.** Les quatre routines que cette boucle appelle ne sont
+pas des fonctions de decor :
+
+| routine | ce qu'elle fait |
+|---|---|
+| `0x8C0BB1F0(x,y,z)` | `ftrv xmtrx` : translation de la matrice courante |
+| `0x8C0BB200(objet)` | lit x,y,z en +0, +4, +8, les nie, et saute a la precedente |
+| `0x8C0BAA90(0)` | `frchg` puis sauvegarde fr8-fr14 : empiler |
+| `0x8C0BAA40(1)` | depiler |
+
+Le motif « empiler, translater de (0, ±500, 0), dessiner, depiler » est donc de
+l'**instanciation** : le meme objet pose a intervalles reguliers. La table de
+constantes en `0x8C048B84` donne 500, 1000, 1500, 2000, 2500 et leurs opposes,
+avec 0,7, 0,8 et 0,9 intercales.
+
+**Le scintillement.** La valeur poussee dans l'arbre d'objets vient de
+`0x8C0B8640`, qui appelle `0x8C0B8620` -- une congruence lineaire aux constantes
+classiques :
+
+    graine = graine * 0x41C64E6D + 0x3039      graine en 0x8C125F18
+    rendre (graine >> 16) & 0x7FFF
+
+puis multiplie par 1/32768. Un flottant entre 0 et 1, **mis a zero sous 0,5**.
+Un generateur a congruence lineaire se reproduit au bit pres : il n'y a rien a
+approximer.
+
+**L'ascenseur.** La hauteur est un entier en `0x8C110FD4`, applique en
+translation `(0, ±hauteur, 0)` -- le signe venant de `[0x8C1E6354] & 1`, recopie
+en `0x8C110FD0`. La courbe est en `0x8C048B26` :
+
+    si le bit 0x04000000 de [0x8C1F56FC] n'est pas pose :
+        [0x8C288528] += 46          un second compteur
+        hauteur += 1
+        si hauteur > 500 : hauteur = 0
+
+Un cycle de **500 images**, soit 8,3 secondes a 60 Hz. Et 500 est exactement la
+demi-hauteur de l'enveloppe du decor, qui va de -500 a +500 : le ring parcourt
+toute la hauteur du cylindre, puis reprend.
+
+**La preuve, prise a l'execution.** Rien de tout cela ne s'ecrit dans les
+donnees du disque -- l'image ne porte que huit fichiers, sans recouvrement. La
+valeur se lit dans une sauvegarde d'etat de Flycast, et `etat_flycast.py` le
+fait : il deplie le conteneur RZIP et **trouve** la RAM en y cherchant la
+signature du programme, charge en `0x8C010000`, plutot que de supposer un
+offset. Sur la sauvegarde du 20 octobre, prise en plein combat :
+
+    0x8C110FD4 = 37      la hauteur
+    0x8C110FD0 = 1       le drapeau, donc une translation de -37
+
+Les neuf autres sauvegardes sont a zero : elles ont ete prises hors animation.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
