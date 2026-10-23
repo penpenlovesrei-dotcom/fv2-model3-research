@@ -2725,6 +2725,158 @@ demanderait d'injecter du code.
 
 ---
 
+## La caméra spectaculaire, et les huit noms que Sega lui a donnés
+
+Frédéric avait deux intuitions, et le code leur donne raison toutes les deux :
+ces angles-là sont **un état du jeu**, et c'est **la même caméra que lors de la
+destruction des armures**. Voici la chaîne, lue de bout en bout.
+
+### Deux tables jointives, pas une
+
+Le répartiteur d'états saute par une table indexée. Son calcul, en
+`0x0000AC4C`, est `0x00024354 + état × 4`. Or les quatre-vingts noms d'états en
+clair commencent en `0x00024494` — soit exactement `0x00024354 + 80 × 4`. Les
+deux tables se touchent : un gestionnaire par nom, dans le même ordre.
+
+Ça permet de nommer chaque gestionnaire du combat :
+
+| état | nom | gestionnaire |
+|---|---|---|
+| 30-32 | SET_INT / SET_INT_POSE / SET_DSP | `0x0000C048` / `0x0000C368` / `0x0000C3EC` |
+| 33-34 | READY_INT / READY_DSP | `0x0000C48C` / `0x0000C4E8` |
+| 35-36 | FIGHT_INT / FIGHT_DSP | `0x0000C510` / `0x0000C5C4` |
+| 37-38 | JUDGE / JUDGE_DSP | `0x0000C694` / `0x0000CF8C` |
+| 39-40 | REPLAY_INT / REPLAY_DSP | `0x0000D6E0` / `0x0000D8E4` |
+| 41-42 | VIC_INT / VIC_DSP | `0x0000D98C` / `0x0000DB04` |
+
+### Les huit `SKO_*` ne sont pas des états : ce sont les étapes de JUDGE_DSP
+
+Les huit derniers noms de la liste — `SKO_REPLAY_WAIT`,
+`SKO_SET_IMAGE_STAGE`, `SKO_WAZA_WAIT`, `SKO_TRANS_WAIT`, `SKO_IMAGE_DISP`,
+`SKO_RESET_STAGE`, `SKO_TRANS_WAIT2`, `SKO_IMAGE_STAGE_END` — m'ont longtemps
+paru être un bloc d'états à part, sans gestionnaire. Ils en ont un.
+
+`JUDGE_DSP` saute lui aussi par une table, en `0x00024474 + [0x0058FDA3] × 4`.
+Et `0x00024474`, c'est `0x00024354 + 72 × 4` : **la sous-table de `JUDGE_DSP`
+est constituée des entrées 72 à 79 de la table principale**. Les huit noms
+`SKO_*` nomment donc les huit étapes de `JUDGE_DSP`, pilotées par le compteur
+`0x0058FDA3` :
+
+| `0x0058FDA3` | nom de Sega | gestionnaire | ce qu'il fait |
+|---|---|---|---|
+| 0 | SKO_REPLAY_WAIT | `0x0000D1A4` | |
+| 1 | SKO_SET_IMAGE_STAGE | `0x0000D1A8` | |
+| 2 | SKO_WAZA_WAIT | `0x0000D270` | attend la fin du coup |
+| 3 | SKO_TRANS_WAIT | `0x0000D2E8` | **pose le mode de caméra 26** |
+| 4 | SKO_IMAGE_DISP | `0x0000D428` | **pose le mode de caméra 6** |
+| 5 | SKO_RESET_STAGE | `0x0000D4B8` | |
+| 6 | SKO_TRANS_WAIT2 | `0x0000D598` | |
+| 7 | SKO_IMAGE_STAGE_END | `0x0000D634` | sort vers `OVER_DSP` |
+
+SKO = *special knock out*. L'étape 4 est celle que `0x00019078` guettait depuis
+le début : il y teste `[0x0058FDA3] == 4` pour faire un rendu en **deux
+passes**, avec deux cadres d'image et deux matrices de vue.
+
+### Quarante-et-un modes de caméra, et le menu de test qui les compte
+
+La caméra vit dans une structure pointée par `0x0007515C`. Le **menu de test**
+du jeu en donne le plan gratuitement : les libellés `"*cam_mode"`, `"*xpos"`,
+`"*ypos"`, `"*zpos"`, `"*xang"`, `"*yang"`, `"*zang"`, `"*ypos_bias"`,
+`"*dist_bias"` sont en clair vers `0x0008A57D`, et chaque libellé a son record
+de 0x20 octets, dont le champ `+0x0C` est l'offset de la variable et `+0x18` son
+maximum.
+
+Le record de `*cam_mode` est en `0x0011AF1C` : offset `0xE2`, pas 1, minimum 0,
+**maximum 0x28**. Il y a donc 41 modes, et non douze comme je l'avais cru en
+lisant la table trop court. La table est en `0x0001AD2C`, elle fait 41 entrées,
+et le premier mode commence juste après, en `0x0001ADD0` — ce qui la borne
+exactement.
+
+Les records suivants donnent les offsets `0x10`, `0x14`, `0x18` avec un pas de
+0,1 et des bornes ±100 : c'est la position de l'œil. Les angles sont en `0x0A`,
+`0x0C`, `0x0E`, l'ouverture en `0x29A`. Ces sept champs sont ce que `0x00019078`
+assemble chaque image : remise à l'identité, trois rotations, une translation
+par l'opposé de la position, puis rangement du résultat en `+0xEC`.
+
+Les modes vont par paires init/marche, comme les états. Le mode 26
+(`0x0001D5B0`) est un init : il réinitialise, appelle son propre corps en
+`0x0001D63C`, puis écrit 27 dans le champ de mode. Le mode 5 est le replay —
+établi, pas supposé : `0x000276B4` pose le mode 5 et charge `0xBC5000` et
+`0xBD5000`, les tampons d'entrées enregistrées.
+
+### Il y a deux matrices de vue, et ce n'est pas la cinématique
+
+En `0x000647A0`, un aiguillage à trois conditions choisit entre `+0xEC` et
+`+0x11C` de la structure de caméra. Les deux sont à 0x30 octets d'écart, soit
+douze flottants : deux matrices 3×4 voisines.
+
+Ce n'est pas la caméra de destruction. Dans le bloc à deux passes de
+`0x00019078`, le jeu pose un premier cadre, met `0x00581895` à 0, dessine, pose
+un second cadre, met `0x00581895` à 1, redessine. `0x00581895` est l'**indice de
+demi-écran** : `+0xEC` est la caméra du joueur 1, `+0x11C` celle du joueur 2.
+
+### Le déclencheur est un seul bit, posé par le coup fatal
+
+`JUDGE_DSP` commence par `if ([0x0058FDA6] == 0)` et, dans ce cas, part sur le
+chemin ordinaire en `0x0000D074`. Tout tient donc à cet octet. Ses deux
+écrivains utiles sont dans `JUDGE`, en `0x0000C798` et `0x0000CD8C`.
+
+Le premier choisit, des deux combattants, celui qui n'a **pas** le bit
+`0x04000000` — le survivant — lit son octet `+0x5DD3`, en teste le bit de
+valeur 1, et s'il est posé : cause de round `3`, et `0x0058FDA6` armé. Le
+second réarme sur `cause == 3`, remet `0x0058FDA3` à 0 et pose le chrono
+`0x0058FD54` à 0x60. La cause est rangée en `0x00581452`.
+
+Et `+0x5DD3` n'a qu'un écrivain : la fonction qui applique les dégâts,
+`0x00043E84`. Quand le coup est fatal, elle pose le bit `0x04000000` sur celui
+qui tombe, puis écrit sur **l'attaquant** le bit de `+0x5DD3` — à 1 si et
+seulement si le coup porte les deux propriétés `[attaquant+0x70] & 8` et
+`[attaquant+0xE8] & 2`, à 0 sinon.
+
+Autrement dit : la cinématique n'est pas déclenchée par le mur ni par l'armure.
+Elle est déclenchée par **la nature du coup qui finit le round**. Le mur qui
+explose et l'armure qui éclate sont deux conséquences du même genre de coup, et
+c'est pour ça qu'on y voit les mêmes angles.
+
+Le code le dit encore une fois ailleurs : la remise à neuf de l'armure,
+`0x00067BE4`, teste `[0x00581452] == 3` — la cause de round que `JUDGE` vient
+d'écrire. L'armure et la cinématique se citent mutuellement.
+
+### Ce que ça change pour les éclats de paroi
+
+En relisant la mise à jour de la tâche 8 d'un bloc (`0x00027A60`), le même
+octet revient en tête :
+
+- `[0x0058FDA6] != 0` → sortie immédiate ;
+- `[0x0058FDA3] != 0` → sortie immédiate ;
+- sinon : détection du masque en `0x00027B70`, puis, si le compteur
+  `0x005818D9` n'est pas nul, une boucle qui appelle **`0x000280AC`** une fois
+  par morceau, en lui passant la base des matrices (`0x00581A1C`), le contexte
+  de la tâche et l'angle (`0x005817FC`).
+
+Deux choses que je n'avais pas vues. D'abord `0x000280AC` est la routine qui
+**fait bouger un morceau** — le port lit les matrices qu'elle écrit, mais c'est
+elle qui les anime. Ensuite, elle est court-circuitée dès que la cinématique
+tourne : pendant `JUDGE_DSP`, les éclats se **figent**. C'est cohérent avec ce
+qu'on voit sur Dreamcast, où l'instant de l'impact est ralenti.
+
+### L'armure, au passage
+
+Le menu de test donne aussi le drapeau d'armure : le libellé `"armor_flag"`
+(`0x0008AA7A`) a son record en `0x0011C06C`, champ `+0x0C` = **`0xF44`**. C'est
+donc un mot de drapeaux à `+0xF44` de la structure du combattant, et ses deux
+bits utiles sont `0x30` : `0x0001E708` les recopie image par image dans le
+tampon d'enregistrement du replay, sur un index cyclique de 320 images.
+
+### Ce qui reste ouvert
+
+Les deux propriétés `+0x70 & 8` et `+0xE8 & 2` du coup fatal sont établies par
+leur site d'écriture, pas par leur sens : je sais que le jeu les exige, je ne
+sais pas encore laquelle des deux dit « ce coup brise l'armure ». Ça se lira
+dans la table des coups, pas au jugé.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
