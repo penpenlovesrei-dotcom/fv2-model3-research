@@ -2201,6 +2201,78 @@ lire.
 de chute `+0x34` (corrigee, l'ejection donne une vraie chute) et la routine
 par image `+0x18`, a zero sur la borne.
 
+## La machine a etats du combat, sous les noms de Sega
+
+*Releve le 23 octobre 2026.*
+
+`FUN_0007249C` repartit sur **une table de seize fonctions en `0x0002444C`**,
+indexee par un octet. Mais la bonne variable n'est pas celle-la : le port lit
+le mode en **`0x0058FD98`** et le sous-etat en **`0x0058FD99`**
+(`model3.cpp`, `fv2_mode`). Et **Sega a laisse les quatre-vingts noms en clair
+dans la ROM** -- une table de pointeurs en **`0x00024494`** :
+
+    0  WARNING_INT      6  GAME_INT        20 TEST_INT
+    2  ADV_INT          8  CONTINUE_INT    22 RESULT_INT
+    4  SEL_INT         12  ENDING_INT
+
+et, pour le sous-etat de `GAME`, les vingt que voici :
+
+    0  ROUND_MASK_INT   5  ROUND_DSP      10 READY_DSP     15 REPLAY_INT
+    1  ROUND_MASK_IN    6  SET_INT        11 FIGHT_INT     16 REPLAY_DSP
+    2  ROUND_MASK_DSP   7  SET_INT_POSE   12 FIGHT_DSP     17 VIC_INT
+    3  ROUND_MASK_OUT   8  SET_DSP        13 JUDGE         18 VIC_DSP
+    4  ROUND_INT        9  READY_INT      14 JUDGE_DSP     19 NEXT_PROG_SEL
+
+**Les trois sous-etats ou le sol est blanc portent donc un nom de Sega** :
+`ROUND_MASK_*`, `SET_*` / `READY_*`, et `REPLAY_*`. Le seul ou il est correct
+est `FIGHT_*`.
+
+### Mesurer sans fenetre et sans joueur
+
+`vf3run` joue un script d'entrees et ecrit des captures, sans fenetre.
+`VF3_STAGE` y a ete branche (il n'existait que dans l'hote fenetre), et
+`tools/scripts/fv2-sol-blanc.txt` joue un round entier avec une capture toutes
+les vingt images. `--modes` date la chronologie :
+
+| image | sous-etat |
+|---|---|
+| 2296 | `ROUND_MASK_INT` |
+| 2352 | `ROUND_INT` |
+| 2557 | `READY_INT` |
+| 2654 | `FIGHT_INT` |
+| 4573 | `JUDGE` |
+| 4670 | `REPLAY_INT` |
+
+C'est la bonne facon de reprendre ce chantier : plus aucune mesure n'a besoin
+d'un essai a la main.
+
+### Le sol blanc : ce qui est elimine, et la piste qui reste
+
+Lu dans le code, et chacune de ces pistes est **fermee** :
+
+| piste | ce que dit le code |
+|---|---|
+| l'eclairage | le sol (grp08) est ColType 1, donc ombrage fixe. Notre viewport pose soleil 1, ambiante 0, projecteur et brouillard a zero : `li` vaut l'octet d'ombre, et rien dans `draw_tri` ne depend de l'etat du jeu. |
+| le speculaire | `m.specular = h[0] & 0x80` est allume -- c'est le bit qui rend l'octet d'ombre non signe -- mais `specular_value = (h[0]>>26)/63 = 0`. |
+| l'alpha de noeud | nos noeuds valent `w0 = 0x12`, sans le bit 3 de LOD : `a = clamp(100000 * lod_scale, 0, 1) = 1`. |
+| la couche | `in_layer` veut `!poly_alpha && alpha >= 1` pour la couche 0, et notre sol remplit les deux. Il est **opaque**, et `base[at].a = 1` recouvre ce que `fog_layers` avait peint. |
+| le tronconnage | il se fait contre NOTRE viewport, a camera fixe. |
+| la geometrie | aucun sommet entre les rayons 11 et 900 : les quatre emetteurs et leurs faisceaux de 1024 unites ne sont pas dans la scene convertie. L'enveloppe est un tube pur (rayon minimal 980). |
+| `scene.blank` | jamais pose. |
+
+**Ce que la sonde a montre.** Avec `VF3_DIAG_ROUGE`, tout l'injecte sort en
+rouge. Dans `ROUND_MASK` et `SET`, une bande a bord net couvre le bas de
+l'ecran et elle reste **blanche** : notre sol n'est pas dessine la, et le bord
+est la jupe du cylindre, qui lui est bien rouge.
+
+**La piste en cours.** `SceneBuilder::NODE_BUDGET` vaut 200 000 noeuds **par
+scene**, `visits` est remis a zero une fois par `build()`, et notre parcours
+passe **apres** celui du jeu. Un cycle ou une scene lourde du cote du jeu
+epuise donc le budget avant nos noeuds, et les derniers de notre chaine
+tombent. C'est la seule chose de la chaine qui depende de l'etat du jeu et qui
+puisse faire disparaitre **un** modele sur quarante-six. A verifier en
+imprimant `visits` avant et apres notre parcours.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
