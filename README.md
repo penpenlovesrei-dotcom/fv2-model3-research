@@ -1909,6 +1909,66 @@ l'echelle. C'etait la derniere inconnue de la geometrie.
 **Reste a regarder** : le plan blanc que la borne dessine pour `TEST` est
 toujours la, sous le notre.
 
+### Le gel : une assertion du gestionnaire de polygones, et ou la lire
+
+Le jeu se fige pendant la destruction du ring, sur `TEST`. La lecture du code
+donne le mecanisme complet, sans avoir eu a l'executer.
+
+**D'abord, ce que ce n'est pas.** L'enregistrement d'un decor -- dont la base
+reelle est `0x0007516C`, pointee par `0x0058FD90` depuis une table en
+`0x0008D118` indexee par l'octet de decor -- porte deux pointeurs de routine et
+une liste de comportements :
+
+| champ | TEST | WESTERN | DAM |
+|---|---|---|---|
+| `+0x18` routine par image | **0** | `0x018444` | `0x018C84` |
+| `+0x1c` seconde routine | **0** | `0x018424` | 0 |
+| `+0x20` liste de comportements | compte **0** | compte 9 | compte 9 |
+
+La liste est une suite d'indices dans une table de `0x1C` octets en
+`0x00114FE0`, dont chaque entree porte cinq adresses de code. `TEST` n'active
+rien, et **tous les consommateurs se gardent** : les trois appels testent la
+nullite avant `bctrl`, et le lecteur de la liste saute si le compte est nul.
+Aucun de ces chemins ne peut geler.
+
+Cote Dreamcast la meme case est pleine : le `+0x18` de `TEST` y vaut
+`0x8C048878`, une routine qui calcule un flottant par image, l'ecrete a zero,
+et le pousse dans une hierarchie d'objets par une aide recursive en
+`0x8C048822` qui descend `+0x04` (l'enfant) et `+0x2C` (le frere). C'est
+l'ascenseur, et une seconde moitie conditionnee a un drapeau est la
+destruction.
+
+**Ensuite, ce que c'est.** Le programme contient **27 branchements sur
+eux-memes**. Neuf sont des assertions gardees par un masque de mise au point en
+`0x00580F00` -- mais l'initialisation l'efface, puisqu'elle ne le preserve que
+si l'octet `0x00110B20` vaut 1, et il vaut 0. Celles-la sont desarmees.
+
+Six autres ne sont gardees par rien. Elles sont groupees en
+`0x005250`-`0x00538C`, juste avant l'empileur de descripteurs DMA du Real3D, et
+chacune **ecrit son message en `0x00274A24` puis gele** :
+
+    005228  lwz   r3, 0xfa4(r3)      le curseur du miroir
+    005234  addi  r4, r4, 0x740      le plafond
+    005238  cmpw  r3, r4
+    00523c  ble   0x5254             si on tient, on continue
+    00524c  stw   r3, 0x4a24(r2)     sinon on pose le message
+    005250  b     0x5250             et on gele
+
+| compteur | plafond | message |
+|---|---|---|
+| `0x00580FA4` | `0x00800740` | `PMG ERROR:TOO MANY VIEWPORT` |
+| `0x00580FA8` | `0x00802A80` | `PMG ERROR:TOO MANY CULLING NODE` |
+| `0x00581030` | `0x00805DA8` | `PMG ERROR:TOO MANY MATRIX` / `MEMCPY_SCRIPT` / `SIBTBL` |
+
+Les compteurs sont les curseurs du miroir de RAM de culling, dont l'espace
+d'index commence a `0x800000`.
+
+**Deux consequences.** Ces listes sont celles du jeu, construites dans son
+miroir : notre injection n'y touche pas, puisqu'elle ajoute des modeles a la
+scene du rendu apres coup. Le code predit donc que le gel se reproduit **sans**
+notre geometrie. Et le piege nomme lui-meme sa cause : il suffit de guetter le
+mot de `0x00274A24` pour savoir lequel des six budgets a saute, et de combien.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
