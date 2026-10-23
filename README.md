@@ -2400,6 +2400,102 @@ au meme endroit, c'est le **bandeau du nom de decor** qui s'affiche. Le champ
 `+0x04` de la fiche pointe le nom : `'TEST'` pour la fiche 0, `'TOWER'` pour la
 10. L'image du nom de `TEST` n'existe pas dans la borne -- un trou de la
 facade, comme sa geometrie absente. Rien a voir avec le portage.
+## La destruction des murs, lue de bout en bout
+
+*Releve le 23 octobre 2026, Ghidra sur `foo.bin`.*
+
+Rien de tout cela n'est propre a un decor : **le systeme est generique**, et il
+n'a besoin que d'une liste d'objets pour agir.
+
+### 1. Le contact
+
+`parois_distances_et_butee` (`0x00046A60`) calcule, pour chacun des 28 points
+du corps, la distance aux quatre plans `±demi_cote_ring`, et en tire quatre
+mots de bits dans le combattant :
+
+| champ | contenu |
+|---|---|
+| `+0xE20..+0xE2C` | les quatre distances |
+| `+0xE8C`, `+0xE90`, `+0xE98`, `+0xE9C` | les bits de contact, a trois seuils |
+| `+0xE38..+0xE64` | les quatre points de contact |
+
+Les trois seuils sont des constantes du jeu, jamais ecrites : `0x00274930` =
+0,005, `0x00274934` = 0,15, `0x00274938` = 0,7.
+
+### 2. La casse : un OU dans le masque
+
+En `0x00046924`, et c'est tout :
+
+    lwz    r0, 0(r14)              le mot d'etat 0 du combattant
+    rlwinm r0, r0, 6, 31, 31       son bit 0x04000000
+    and.   r11, r0, r9
+    beq    -> rien
+    cmplw  cr1, r10, r31           un seuil de force
+    bge    -> rien
+    lwz    r0, 0xC0(r12)
+    lwz    r9, 0xE8C(r14)          les bits de contact
+    or     r0, r0, r9              ON LES AJOUTE AU MASQUE
+    stw    r0, 0xC0(r12)
+
+**Le masque des murs est `[[0x00075124] + 0xC0]`** -- `0x0070E5C0` a
+l'execution. Il recoit le OU des bits de contact quand le combattant porte le
+bit `0x04000000` de son mot d'etat et depasse un seuil de force : la
+projection contre la paroi.
+
+### 3. La reconstruction
+
+`murs_masque_change_rebatir` (`0x00027B70`), appelee par image :
+
+    r5  = [0x00075124]        la structure de combat
+    r3  = [r5 + 0xC0]         le masque
+    r4  = [0x005818B4]        sa copie de l'image precedente
+    r20 = r3 ^ r4             les bits qui viennent de changer
+          [0x005818B4] = r3
+
+Chaque bit qui bascule rappelle `0x00027C04` puis
+`batir_liste_objets_decor` avec un `r18` different (0, 0xC000, 0x8000, ...).
+
+### 4. L'effacement
+
+`dessiner_objets_decor` (`0x000284F4`) boucle sur trente-deux entrees de
+`0x10` octets a partir de `0x00581A1C` (ou `0x0058589C` selon
+`0x005818D9`) :
+
+    lbz   r3, 0xC(r29)     l'octet d'ETAT de l'objet
+    cmpwi r3, 2
+    beq   -> pas dessine
+    lhz   r16, 0xE(r29)    l'identifiant
+    bl    0x00006B3C       le dessine
+
+**Un objet detruit est un objet dont l'octet `+0xC` vaut 2.**
+
+### Ce qui manque a TEST n'est pas du code
+
+La liste d'objets vient de `[fiche+0x24]` : son mot 0 pointe trente-deux
+paires de demi-mots (identifiant, index de matrice), et ses matrices --
+`0x60` octets, douze flottants -- commencent en `+0x18`. Lues en clair :
+
+| decor | les identifiants |
+|---|---|
+| TOWER | `068E 068C 068B 068D` puis `068B 068D` ..., quatre objets distincts |
+| WESTERN | `0626` x 32 |
+| DAM | `0680` x 32 |
+| **TEST** | `00A0 00A0 00A0 0000 ...` -- **sa propre table de sons relue** |
+
+Donne a `TEST` une vraie liste d'objets portant les panneaux de deflecteurs, et
+la destruction tombe par le chemin generique du jeu, sans une ligne de code.
+
+**Mesure, et pourquoi elle n'a rien montre.** Un match de 26 000 images joue au
+hasard des deux cotes sur TOWER laisse le masque a zero et les trente-deux
+etats a zero : il faut une vraie projection, pas des coups aleatoires. Le
+declenchement se lit dans le code, il ne s'obtient pas en secouant le stick.
+
+**Une sonde qui mentait.** La version precedente de `murs_note` annoncait dans
+son commentaire qu'elle lisait `[[0x00075124] + 0xC0]` et lisait en fait
+`0x0058FD50` et `0x005818D9`. La conclusion qu'elle a servie -- « le masque
+reste a zero meme sur TOWER » -- ne portait sur rien, et a fait abandonner la
+bonne piste pour la journee. Un commentaire n'est pas une mesure.
+
 ## Reste a faire
 
 ### Le comportement du decor d'entrainement
