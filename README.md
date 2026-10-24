@@ -3598,6 +3598,59 @@ leurs voisins immediats : le bit 8 du mot 2 est leur **seule** difference.
 
 ---
 
+### La table des coups : deux tables paralleles, un espace de numeros unique
+
+Le desassemblage complet est dans `ghidra/coups.txt`, qui n'est **pas publie**
+(`ghidra/*.txt` est ignore) : c'est du code SEGA. Ce qui suit est le mecanisme.
+
+Un coup se designe par un **numero global, 1-based**, et deux tables indexees
+par ce meme numero le decrivent :
+
+| | |
+|---|---|
+| `0x000B4364 + 4*n` | un pointeur vers l'enregistrement **ROM** du coup |
+| `0xFF980008 + 0x18*n` | un enregistrement **RAM** de `0x18` octets, dont `+0` un pointeur |
+| `0xFF980002` | le nombre de coups, borne de toutes les boucles |
+
+`FUN_000431F4` lit les deux a la fois quand il demarre un coup : il soustrait 1
+du numero, multiplie par 4 pour la ROM et par `0x18` pour la RAM. Il n'ajoute
+**aucune base par personnage**. L'accesseur confirme l'unicite de l'espace en
+masquant le numero sur **13 bits**.
+
+Les champs de l'enregistrement ROM reperes a ce jour :
+
+| champ | role |
+|---|---|
+| mot 0 | drapeaux du coup ; le bit `0x00800000` arme le short replay |
+| mot 2 | drapeaux, dont le bit `8` du super KO -- trois coups sur 1199 |
+| `+0x06` | demi-mot signe, controle contre l'enregistrement RAM |
+| `+0x0C` | le **genre** du coup, un octet |
+
+### Le genre, et la chaine qu'il forme
+
+`+0x0C` prend sept valeurs sur les 1199 coups : `2` pour 889 d'entre eux, puis
+`0`, `1`, `3`, `6`, `7`, `8`. Ce n'est pas un identifiant de personnage.
+
+L'accesseur `FUN_000411CC` s'en sert pour **avancer de coup en coup** : on lui
+donne un numero et un genre, il lit le genre a `+0x0C`, et s'il ne correspond
+pas il avance d'un **pas lu dans la table `0x000A13EC`, indexee par le genre**,
+puis recommence. Les genres `0` et `8` terminent la chaine : l'accesseur rend
+alors `0`. C'est donc « depuis le coup n, trouve le prochain coup de genre g ».
+
+### Un controle de coherence laisse par SEGA
+
+`FUN_000449xx`, garde par `[0x00580F00] & 0x80`, balaye les coups `1..N` et,
+pour chaque coup de genre `2`, compare le demi-mot `+0x06` de la ROM au premier
+demi-mot de l'enregistrement RAM. Chaque desaccord est empile dans trois
+tableaux paralleles (numero du coup, valeur ROM, valeur RAM) et la liste est
+affichee a la fin. C'est un assert de developpement : le drapeau est eteint en
+production.
+
+Il confirme au passage le role des deux tables -- la RAM est censee refleter la
+ROM, et un ecart est une faute, pas une variante.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
