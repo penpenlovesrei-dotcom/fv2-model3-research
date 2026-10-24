@@ -3374,6 +3374,68 @@ tourner faux.
 
 ---
 
+## Le cylindre de TEST, reglé : axe X, -3,8 unités par image
+
+Frédéric, après deux jours : « tu as toutes les données pour comprendre le
+fonctionnement de ce stage ». Il avait raison, et sa description portait la
+réponse -- **trois** choses, dont deux permanentes : le cylindre tourne sur
+lui-même, il a un angle différent du ring, et il monte ou descend. Je cherchais
+une différence entre manches.
+
+### La vitesse, mesurée
+
+Deux sauvegardes de la MEME session (les combattants y sont identiques au bit
+près), à douze secondes d'intervalle :
+
+    compteur 0x8C288528   178848 -> 194488    15640, et 15640/46 = 340,0 images
+    hauteur  0x8C110FD4      381 ->    220    381+340 = 721, moins 501 = 220
+    angle    0x8C1C03A0    -9860 -> -11152    -1292
+
+La hauteur confirme le décompte d'images **toute seule**, par son cycle de 501 :
+elle tombe sur 220 exactement. Deux grandeurs indépendantes, un seul nombre
+d'images. Donc **-1292 / 340 = -3,8000 unités par image**, soit -0,02087 degré,
+un tour en 287 secondes.
+
+### L'axe, et l'erreur de convention
+
+`FUN_8C0B9BC0` écrit `fr0..fr15`, c'est-à-dire XMTRX, qui est en **colonnes**.
+Je l'avais lu en rangées. Le calcul refait dans les deux conventions :
+
+    colonnes, monde   R = M2.M1t   axe ( 1,000 -0,000  0,000)   54,16 deg
+    colonnes, modele  S = M1t.M2   axe (-0,000  0,906  0,423)   54,16 deg
+    rangees,  monde                axe ( 0,000 -0,906 -0,423)   <- mon erreur
+
+Les 25 degrés existent, mais c'est l'axe dans l'espace du **modèle**. En
+coordonnées de monde la rotation est un basculement autour de **X** -- soit, mot
+pour mot, « oblique, plongeant vers la droite ».
+
+### Il n'y a pas de condition de manche
+
+Trois sauvegardes à la manche 2 portaient un angle non nul et deux à la manche 1
+un angle nul : la corrélation était trop belle, et je l'ai prise pour une loi.
+Deux sauvegardes fraîches, prises **toutes deux à la manche 2** et à 540 images
+d'écart, donnent un angle rigoureusement nul dans les deux. La parité n'y est
+pour rien.
+
+### Ce qui n'a pas besoin d'être porté
+
+La matrice de base est fixe et identique dans les quatre sauvegardes d'angle nul
+(deux manche 1, deux manche 2). Deux vérifications locales suffisent à montrer
+qu'elle est déjà acquise :
+
+- `vers_real3d.py` sort les modèles en coordonnées de **monde** (`--cam
+  identite`), donc aucune matrice d'objet n'est cuite *par lui* ;
+- mais la boîte englobante de `export_decor/TEST/TEST.obj` vaut x et z de -1000
+  à +1000 et y de -500 à +500 : le cylindre est **déjà debout**, axe vertical.
+  Le `modèle X -> monde Y` de la matrice est donc déjà dans la donnée, et la
+  réappliquer coucherait le cylindre.
+
+Quant au lacet de 25 degrés qui reste : sur un cylindre de révolution
+parfaitement symétrique, une rotation autour de son axe vertical est
+**géométriquement invisible**. Rien à porter.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
