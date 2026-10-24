@@ -402,7 +402,24 @@ def planche(indice_mdl):
 
 # ----------------------------------------------------------- la conversion
 
-def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000,
+# LA BASE DE LOD. Le mot 5 porte sur 24 bits la base dont le rendu tire le
+# niveau de mip : `niveau = -log2(base / distance^2)`, donc une base GRANDE
+# garde les niveaux nets. On la met au maximum, et ce n'est pas un reglage au
+# juge : les SEPT textures de TEST sont stockees en VQ SANS mipmaps -- 6144
+# octets pour une 128x128, soit 2048 (livre de codes) + 128*128/4 pile, la
+# forme mipmappee en demanderait 7509. La Dreamcast echantillonne donc
+# toujours le niveau 0, a toute distance. Toute selection de niveau que nous
+# faisons est une perte par rapport a elle, et c'est ce qui rendait le
+# cylindre plus flou que sur console.
+#
+# On garde malgre tout la chaine de mips dans la planche : une planche qui n'a
+# que le niveau 0 rend du vide des que la surface s'eloigne (voir planche()),
+# bug deja corrige une fois. On ecrit les niveaux, on ne les choisit plus.
+#
+# 0xFFFFFF n'est pas une valeur inventee : elle apparait dans la VROM de la
+# borne elle-meme, dont la distribution de ce champ va de 7 a 0xFFFFFF
+# (mediane 1743, 3e quartile 6543, sur 484839 polygones releves).
+def entete(place, normale, dernier, miroir_u, miroir_v, lod=0xFFFFFF,
            ombrage_fixe=False, couleur=None):
     """Les sept mots d'un polygone.
 
