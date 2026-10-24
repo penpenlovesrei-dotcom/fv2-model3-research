@@ -3436,6 +3436,63 @@ parfaitement symétrique, une rotation autour de son axe vertical est
 
 ---
 
+﻿## L''armure : un seuil de dégâts, et non une propriété du coup
+
+Question laissée ouverte : des deux propriétés que le coup fatal doit porter
+pour armer la cinématique de super KO -- `[attaquant+0x70] & 8` et
+`[attaquant+0xE8] & 2` -- laquelle signifie « ce coup brise l''armure ».
+
+**Ni l''une ni l''autre.** La rupture d''armure est un seuil de dégâts, et elle
+ne consulte aucun des deux. `FUN_00067E90` :
+
+    si (f44 & 5) == 0 :   si [+0xF38] > [+0xF40]  ->  f44 |= 1    piece HAUTE
+    si (f44 & A) == 0 :   si [+0xF3C] > [+0xF42]  ->  f44 |= 2    piece BASSE
+
+`+0xF38` et `+0xF3C` sont les dégâts accumulés sur chaque pièce ; `+0xF40` et
+`+0xF42` leurs seuils, posés par `FUN_00067CB0` comme `[perso+0x62] x k` et
+`[perso+0x64] x k`, donc la résistance propre au personnage.
+
+### Le mot d''armure, décodé
+
+`+0xF44` porte quatre groupes de bits, et `FUN_00067E20` fait la conversion de
+l''un à l''autre :
+
+| bits | sens |
+|---|---|
+| 0, 1 | la pièce VIENT de céder (pose par le seuil) |
+| 2, 3 (`4`, `8`) | la pièce est TOMBEE |
+| 4, 5 (`0x10`, `0x20`) | transitoires : elle vient de tomber -- le `0x30` |
+
+`FUN_00067E20` pose `0x14` pour la haute et `0x28` pour la basse, c''est-à-dire
+les deux à la fois. Et `FUN_00067CB0` efface le `0x30` à chaque passage
+(`&= 0xFFFFFFCF`), ce qui en fait bien un drapeau d''une image.
+
+### Pourquoi ça compte au-delà de l''armure
+
+`FUN_00067CB0` n''ajoute le poids d''une pièce à la masse du combattant
+(`+0xA0`) que si son bit n''est pas posé :
+
+    si (f44 & 4) == 0 : masse += [+0xF2C]
+    si (f44 & 8) == 0 : masse += [+0xF30]
+    si les DEUX sont posés : *combattant |= 2
+
+**Perdre son armure allège le personnage**, et les deux pièces perdues posent un
+drapeau à part. C''est la mécanique de Fighting Vipers lue dans son code, pas
+dans un manuel.
+
+### Ce que les deux bits du super KO sont donc
+
+Pas l''armure. `+0x70` est le troisième mot des propriétés du coup, recopié par
+`FUN_000431F4` (`r14[0x1c] = puVar7[2]`) : `& 8` est donc un drapeau déclaré
+dans la table des coups. `+0xE8` est un mot d''état par image, écrit un peu
+partout par `FUN_000136B0`, et `0x00043E84` en teste aussi `& 0xE` pour choisir
+un multiplicateur de dégâts -- ses bits bas décrivent la nature de l''attaque.
+
+Les nommer exactement reste ouvert ; ce qui est acquis, c''est qu''ils ne
+commandent pas l''armure.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
