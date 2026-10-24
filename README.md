@@ -3651,6 +3651,81 @@ ROM, et un ecart est une faute, pas une variante.
 
 ---
 
+### Le brouillard de TEST sur Dreamcast, mesure dans une sauvegarde
+
+Une sauvegarde Flycast ne contient pas que la RAM : elle contient le banc de
+registres du PowerVR2. On le trouve par ancre -- l'identifiant de la puce,
+`0x17FD11DB` suivi de la revision `0x00000011`. Dans la sauvegarde du
+2026-10-24 (manche 2 du decor TEST) il est a `0x26C37F` dans le flux
+decompresse, a un offset IMPAIR : Flycast serialise ses structures tassees.
+
+Le banc se valide sur des registres dont la valeur est connue d'avance :
+`FB_X_CLIP = 0x027F0000` et `FB_Y_CLIP = 0x01DF0000` donnent 0..639 et 0..479,
+et le groupe SPG porte les 858 x 525 du NTSC. Ce n'est donc pas un hasard de
+motif.
+
+**Attention aux offsets.** Sur PowerVR2 le brouillard est a `+0xB0`, pas
+`+0xBC` :
+
+| registre | offset | valeur | lecture |
+|---|---|---|---|
+| `FOG_COL_RAM` | `+0xB0` | `0x00101010` | R=16 V=16 B=16 |
+| `FOG_COL_VERT` | `+0xB4` | `0x007F7F7F` | R=127 V=127 B=127 |
+| `FOG_DENSITY` | `+0xB8` | `0x0000FF09` | mantisse 255/128, exposant 9 -> **1020** |
+| `FOG_CLAMP_MAX` | `+0xBC` | `0xFFFFFFFF` | pas d'ecretage |
+| `FOG_CLAMP_MIN` | `+0xC0` | `0x00000000` | pas d'ecretage |
+
+La table de brouillard (`0x005F8200`, 128 entrees) porte 40 entrees non nulles,
+decroissantes : `FF F8 F2 EB E5 DF D8 D2 CC C5 BF B8 B2 AC A5 9F 99 ...`
+
+**Le brouillard n'est pas vert** : les trois canaux sont egaux dans les deux
+couleurs. La teinte que Frederic decrit au loin vient donc d'ailleurs -- des
+couleurs de sommet ou de la texture elle-meme. A chercher une fois le
+brouillard pose.
+
+Cote port, `r3d_scene.cpp` met `fog_density`, `fog_start` et `fog_attenuation`
+a zero sur la vue injectee, exprès (`fog_layers` ne choisit qu'une vue par
+priorite). Et la vue de la borne n'en porte aucun non plus : tout le journal
+dit `brou 0.00/0.000/0.000`. Le brouillard de TEST est donc une donnee
+Dreamcast a porter, pas un reglage a retrouver dans la borne.
+
+### La base de LOD : l'hypothese du flou est FAUSSE
+
+`vers_real3d.py` ecrit en dur `lod = 0x1000` dans le mot 5 de chaque en-tete.
+J'ai soupconne cette constante d'etre quatre fois trop petite pour une carte
+Step 2.0 (`np_scale = 1/16384`), donc de couter deux niveaux de mip. **La
+mesure dit non.**
+
+Methode. La VROM se balaye en suivant les CHAINES de polygones, pas a l'aveugle.
+Deux criteres, tous deux lus dans le decodeur du port :
+
+- les mots 1, 2 et 3 sont la normale de face en virgule fixe `(h>>8)/2^22` ;
+  une longueur de 1 a 1,5 % pres ne sort pas du hasard ;
+- l'en-tete suivant est a `h + 7 + (count - partages) * 4`, et la liste se
+  termine sur **`h[1] & 4`**.
+
+N'ont ete retenues que les chaines d'au moins six en-tetes **fermees sur ce
+bit** : 9222 listes, 484 839 polygones. Les deux balayages precedents, sans le
+bit de fin, mouraient apres chaque liste et ne trouvaient que 57 chaines -- le
+critere de fermeture est ce qui fait tenir la mesure.
+
+Distribution de `h[5] >> 8` :
+
+    min 7   1er quartile 199   mediane 1743   3e quartile 6543   max 16777215
+
+    >= 0x00100 : 71,7 %      >= 0x01000 : 32,7 %
+    >= 0x00400 : 57,9 %      >= 0x04000 : 15,3 %
+
+**`0x1000` = 4096 tombe entre la mediane et le troisieme quartile**, vers le
+67e centile. La borne n'utilise pas une constante mais une valeur par polygone,
+et la notre est dans sa plage, legerement du cote net. Le flou vient d'ailleurs.
+
+Le candidat suivant, verifiable sans lancer : la **resolution a laquelle la
+texture a ete empaquetee** (`place["w"]`, `place["h"]` dans la conversion)
+comparee a celle de la texture Dreamcast d'origine.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
