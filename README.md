@@ -3111,6 +3111,62 @@ replay sont trois faces du même instant.
 
 ---
 
+## La caméra du replay est le mode 38/39, que Sega appelle PROTO2
+
+Frédéric a posé la question autrement : « pose une sonde sur le port pc, je vais
+exploser un mur dans un décor d'origine ». La sonde (`VF3_CAM_LOG`) relève, à
+chaque changement, le champ `+0xE2` de la structure de caméra -- qui n'est pas un
+compte rendu mais **l'index de répartition** que `0x00019078` utilise pour sauter
+dans la table de `0x0001AD2C`. Le relever, c'est relever la routine qui tourne.
+
+Voici ce qu'un vrai mur explosé donne, sur TOWER, sans injection ni levier :
+
+```
+3043  etat 7/13  JUDGE          masque 0  morceaux 0
+3044  etat 7/14  JUDGE_DSP      masque 2  morceaux 1   <- le mur casse
+3236  mode 38 PROTO2_INIT  etat 7/15  REPLAY_INT
+3237  mode 39 PROTO2       etat 7/16  REPLAY_DSP
+3301  mode 39 PROTO2       masque 2  morceaux 1        <- le mur RECASSE
+3494  mode 39 PROTO2       etat 7/19
+3495  mode 5 GAME_INIT     etat 7/6                    <- manche suivante
+```
+
+Donc la caméra cherchée depuis deux jours n'est **ni** `S_REPLAY` (7/8/9) **ni**
+`SUPER_KO` (26/27) : c'est **38 `PROTO2_INIT`** et **39 `PROTO2`**, routines
+`0x0001DAA4` et `0x0001DD60`. Un nom de créneau de prototype, mais c'est celui
+que le jeu expédié emploie pour le replay de fin de manche.
+
+Le code le confirme sans la mesure, une fois qu'on sait où regarder : dans
+`REPLAY_INT` (`0x0000D6E0`),
+
+```
+0000d8a8  li   r4, 0x26        ; 38
+0000d8ac  stb  r4, 0xe2(r5)    ; [[0x0007515C] + 0xE2] = PROTO2_INIT
+```
+
+Et le mur **recasse** pendant le replay (le masque et le compteur de morceaux
+reviennent à l'image 3301) -- exactement ce que prévoyait la lecture des étapes
+qui rappellent `0x00027904`, l'init des parois.
+
+### Ce que ça corrige
+
+Deux jours de recherche portaient sur les mauvais modes. `S_REP_INIT`/`S_REPLAY`
+existent bien et sont armés par la cassure d'armure, mais ce n'est pas ce que
+Frédéric voyait ; `SUPER_KO` non plus, il l'avait dit dès la première capture.
+La leçon de méthode est la même que la veille : une chaîne décodée reste une
+hypothèse sur ce qui TOURNE tant qu'on n'a pas relevé l'index de répartition.
+
+### Ce que la sonde a aussi tranché
+
+- `porte 00000000` sur toutes les lignes : le bit `0x04000000` de `0x00591D14`
+  n'est jamais posé, la tâche du replay n'est pas coupée. La piste de la veille
+  est morte.
+- L'init de cette tâche tourne vraiment : les PC échantillonnés tombent tous
+  dans `0x0001E6BC`-`0x0001E6DC`, la boucle déroulée qui efface le tampon
+  d'enregistrement à partir de `0x00591E18`, une fois par manche.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
