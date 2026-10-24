@@ -415,23 +415,20 @@ BROUILLARD = 16
 
 
 # LA BASE DE LOD. Le mot 5 porte sur 24 bits la base dont le rendu tire le
-# niveau de mip : `niveau = -log2(base / distance^2)`, donc une base GRANDE
-# garde les niveaux nets. On la met au maximum, et ce n'est pas un reglage au
-# juge : les SEPT textures de TEST sont stockees en VQ SANS mipmaps -- 6144
-# octets pour une 128x128, soit 2048 (livre de codes) + 128*128/4 pile, la
-# forme mipmappee en demanderait 7509. La Dreamcast echantillonne donc
-# toujours le niveau 0, a toute distance. Toute selection de niveau que nous
-# faisons est une perte par rapport a elle, et c'est ce qui rendait le
-# cylindre plus flou que sur console.
+# niveau de mip. ON LA LAISSE A 0x1000, et ce n'est plus une question ouverte :
+# le port a son propre reglage, Display > Distant textures (Sharp / Arcade),
+# arrive avec la v0.1.2 d'amont. Sharp est le defaut et c'est ce qu'il faut ici,
+# parce que les SEPT textures de TEST sont en VQ SANS mipmaps -- 6144 octets
+# pour une 128x128, soit 2048 (livre de codes) + 128*128/4 pile, la forme
+# mipmappee en demanderait 7509. La Dreamcast echantillonne donc toujours le
+# niveau 0, et c'est au reglage du port de le rendre, pas a un 0xFFFFFF pose
+# dans nos donnees qui le masquerait.
 #
-# On garde malgre tout la chaine de mips dans la planche : une planche qui n'a
-# que le niveau 0 rend du vide des que la surface s'eloigne (voir planche()),
-# bug deja corrige une fois. On ecrit les niveaux, on ne les choisit plus.
-#
-# 0xFFFFFF n'est pas une valeur inventee : elle apparait dans la VROM de la
-# borne elle-meme, dont la distribution de ce champ va de 7 a 0xFFFFFF
-# (mediane 1743, 3e quartile 6543, sur 484839 polygones releves).
-def entete(place, normale, dernier, miroir_u, miroir_v, lod=0xFFFFFF,
+# Mesure, pour memoire : 0x1000 tombe au 67e centile de la distribution de la
+# borne (mediane 1743, 3e quartile 6543, sur 484839 polygones releves dans la
+# VROM). Ce n'etait donc pas une valeur aberrante, contrairement a ce que
+# j'avais avance.
+def entete(place, normale, dernier, miroir_u, miroir_v, lod=0x1000,
            ombrage_fixe=False, couleur=None):
     """Les sept mots d'un polygone.
 
