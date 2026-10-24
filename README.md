@@ -3167,6 +3167,82 @@ hypothèse sur ce qui TOURNE tant qu'on n'a pas relevé l'index de répartition.
 
 ---
 
+## La liste de dessin du cylindre, enfin lue -- et mon port en fait la moitié
+
+Frédéric, en regardant la Dreamcast : « l'orientation du cylindre est totalement
+différente, il est oblique, plongeant vers la droite, il tourne sur lui-même, et
+remonte doucement vers le ring ». Un phénomène nommé, enfin, au lieu d'un signe à
+vérifier.
+
+### Lever le blocage de Ghidra
+
+`1ST_READ.BIN` est importé en binaire brut : pas de point d'entrée, pas de
+symboles. Ghidra ne désassemble que ce qu'il atteint par le flot, soit 32,4 % du
+fichier, et `0x8C048878` tombe dans le reste -- atteint par adresse calculée.
+D'où le refus `Function body must contain the entrypoint` : sans instruction à
+l'entrée, le corps calculé est vide. `analysis_run` n'y peut rien, l'analyse suit
+le flot. Il faut **forcer** le désassemblage, comme `FV2DCNommer.java` le fait
+déjà pour les chargeurs. D'où `FV2DCForcer.java`, qui efface la plage
+`0x8C048878`-`0x8C048B72` et y applique un `DisassembleCommand` explicite.
+
+### Ce que la liste fait vraiment
+
+Les cinq fonctions, résolues depuis le pool :
+
+```
+0x8C0BAA90   empiler        0x8C0BB1F0   translater (fr4, fr5, fr6)
+0x8C027F0C   dessiner       0x8C0BAA40   depiler
+0x8C0BD820   ???            range TROIS flottants en 0x8C126170, puis appelle 0x8C0C34DC
+```
+
+La translation reçoit bien `(0, hauteur, 0)` : `fmov fr15, fr4` et
+`fmov fr15, fr6` mettent x et z à zéro, seul `fr5` porte la valeur. Les copies
+sont donc sur l'axe Y seul, et la base est posée avant la boucle avec
+`neg r1, r1` quand le drapeau de manche vaut 1.
+
+**Mais le motif n'est pas une simple répétition.** Entre les groupes, et
+**hors** des `empiler`/`dépiler`, la routine appelle `0x8C0BD820` avec trois
+flottants. `fr13` vaut 1,0 (chargé par `FLDI1` en `0x8C0488E0`) :
+
+```
+8c0489d4   (0,9 ; 0,9 ; 1,0)
+8c0489f6   (0,9 ; 1,0 ; 0,9)
+8c048a16   (0,7 ; 0,7 ; 0,9)
+```
+
+Étant hors de la pile, ces transformations **s'accumulent** sur la matrice
+extérieure et s'appliquent à toutes les copies suivantes. La colonne n'est donc
+pas un réseau uniforme : elle est **progressivement déformée**, sur des axes qui
+alternent, à mesure qu'on s'éloigne.
+
+### Deux écarts avec le port, décodés
+
+1. **Le nombre de copies.** Le pool va de ±500 à ±3500 -- sept paires, soit
+   quinze exemplaires avec la base. `anime.txt` dit `copies 5`, soit onze. Deux
+   paires manquent, ±3000 et ±3500.
+2. **Les déformations cumulées.** Le port n'en a aucune. Il dessine onze copies
+   identiques ; la Dreamcast en dessine quinze de plus en plus écrasées, sur des
+   axes alternés.
+
+C'est très probablement là qu'est l'obliquité décrite : une colonne uniforme ne
+peut pas pencher, une colonne progressivement écrasée sur des axes alternés le
+peut.
+
+### Ce qui n'est PAS établi
+
+Que `0x8C0BD820` soit une mise à l'échelle plutôt qu'une rotation. Elle range
+trois flottants et appelle `0x8C0C34DC`, qui est un répartiteur par table de
+sauts -- il faut le suivre pour trancher. Trois flottants tous ≤ 1 autour de 1,0
+ressemblent à une échelle, mais « ressembler » n'est pas « lire », et on a déjà
+payé cette confusion plusieurs fois aujourd'hui.
+
+Rien de tout cela ne dépend de la manche : le seul branchement qui en dépend
+reste le signe de la translation, et le port le reproduit exactement (vérifié
+dans la RAM Dreamcast : drapeau 1 à la manche 1, 0 à la manche 2, et le témoin
+du port donne `signe +1` puis `signe -1`).
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
