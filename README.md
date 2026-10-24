@@ -3551,6 +3551,53 @@ de coups, qui n''a pas été cherchée.
 
 ---
 
+### Les trois coups ne se nomment pas encore : ce qui a ete elimine
+
+La table des coups est **un espace de numeros global**, pas un decoupage par
+personnage. Lu en `0x000432A4` :
+
+    000432a4  subi    r11, r3, 0x1        r3 = numero de coup, 1-based
+    000432a8  extsh   r11, r11
+    000432ac  lis     r9, 0xb
+    000432b0  addi    r9, r9, 0x4368
+    000432b4  rlwinm  r0, r11, 0x2, ...
+    000432b8  lwzx    r3, r9, r0          l'enregistrement du coup
+
+La vraie base est `0x000B4364` et l'indice est le numero lui-meme (le balayage
+de `0x000449E0` part de `r31 = 1`). Aucune base par personnage n'est ajoutee.
+La borne vit en `[0xFF980002]`, relue par l'accesseur `0x000411CC`, qui masque
+le numero sur **13 bits** -- l'espace est donc bien unique pour tout le jeu.
+
+Trois recherches ont ete faites et n'ont rien donne ; ne pas les refaire :
+
+1. **Une table d'index de depart par personnage** (suite croissante de 12 a 16
+   valeurs couvrant 1..1199), balayee pour tous les pas de 4 a 0x100 et pour
+   les demi-mots : 106 candidats, tous dans des zones de donnees graphiques,
+   aucun qui tienne.
+2. **Un decoupage visible dans les pointeurs** : la region `0xB7254..0xCE0A8`
+   est une seule suite croissante. Les 50 ruptures sont soit de petits retours
+   en arriere (des enregistrements partages), soit des sauts vers la region
+   commune `0xE3570..0xE65AC` -- pas des frontieres de personnage.
+3. **Un champ personnage dans l'enregistrement** : les octets `+0x0C` a `+0x11`
+   comptes sur les 1199 coups donnent 7, 2, 11, 110, 33 et 133 valeurs
+   distinctes. `+0x0C` est un **genre** (889 coups sur 1199 valent 2, et
+   `0x000449FC` le compare justement a 2), pas un identifiant de personnage.
+
+L'association coup -> personnage vit donc dans les **tables de commandes par
+personnage**, une structure encore non localisee. C'est par la qu'il faudra
+passer, et pas autrement.
+
+Les trois enregistrements marques, pour l'y retrouver :
+
+    coup  338  enregistrement 0x000BC890   mot2 = 00000009
+    coup  916  enregistrement 0x000C836C   mot2 = 00000008
+    coup 1179  enregistrement 0x000CDB14   mot2 = 00000008
+
+Tous trois ont le meme mot 0 (`0x84800000`) et le meme genre (`+0x0C` = 2) que
+leurs voisins immediats : le bit 8 du mot 2 est leur **seule** difference.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
