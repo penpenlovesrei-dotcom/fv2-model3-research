@@ -3243,6 +3243,77 @@ du port donne `signe +1` puis `signe -1`).
 
 ---
 
+## À la manche 2, c'est toute la scène qui penche -- pas le cylindre
+
+Frédéric : « l'orientation du cylindre est totalement différente, il est oblique,
+plongeant vers la droite, il tourne sur lui-même, et remonte doucement vers le
+ring ». Ses propres sauvegardes Dreamcast le montrent, et elles tranchent.
+
+Les captures sont contenues dans les sauvegardes (`etat_flycast.py --png`), donc
+ce sont des images du jeu, pas des reconstitutions :
+
+| sauvegarde | manche | drapeau | ce qu'on voit |
+|---|---|---|---|
+| `_3` | 1 | 1 | ring **horizontal**, cordes horizontales, vue de face |
+| `_4` | 1 | 1 | idem |
+| `_1` | 2 | 0 | **tout** est oblique et plonge vers la droite |
+| `_2` | 2 | 0 | idem |
+| (base) | 2 | 0 | idem |
+
+Ce n'est donc pas le cylindre seul : **le plancher, les cordes rouges et les
+barres blanches sont inclinés ensemble.** Un objet ne peut pas incliner le sol.
+
+### Pourquoi ce ne peut pas être la routine de décor
+
+La fiche de TEST sur Dreamcast (`0x8C117638`, fiche 0) ne porte **qu'un seul**
+crochet de code :
+
+```
++0x10  0            +0x18  0x8C048878   <- la seule routine
++0x14  0            +0x1c  0
++0x20  0x8C119BE0   +0x24  0x8C114110
++0x30  5,0          +0x34  99,99        +0x38  2,8
+```
+
+Et cette routine, désassemblée en entier (`FV2DCForcer.java`), ne contient
+aucune rotation : trois branchements conditionnels, une translation
+`(0, ±hauteur, 0)`, et une liste figée de quinze dessins. Les seules valeurs
+non géométriques qu'elle pose -- `(0,9 ; 0,9 ; 1,0)`, `(0,9 ; 1,0 ; 0,9)`,
+`(0,7 ; 0,7 ; 0,9)` via `0x8C0BD820` -- partent en `0x8C126180`, où la boucle de
+sommets `0x8C0C3902` les multiplie composante par composante juste avant
+l'écriture dans la file du PowerVR. C'est une **modulation**, très probablement
+la couleur, et en tout cas pas de la géométrie.
+
+### Ce que le signe fait vraiment, et il est déjà porté
+
+« Remonte doucement vers le ring » est le `+hauteur` de la manche 2, et le port
+le reproduit exactement : drapeau Dreamcast 1 à la manche 1 et 0 à la manche 2
+(lu dans la RAM des sauvegardes), témoin du port `signe +1` puis `signe -1`. Ce
+morceau-là n'a jamais été en cause.
+
+### Ce qui reste à trancher, et comment
+
+L'obliquité vient soit de la **caméra** (un roulis), soit d'une rotation posée
+sur l'objet de décor **en dehors** de sa routine. Les images seules ne le disent
+pas : il faudrait voir si les combattants penchent avec la scène ou restent
+droits. Sur `_2` ils paraissent droits sur un sol penché, ce qui plaiderait pour
+une rotation de l'objet ; sur `_1` l'un d'eux penche, ce qui plaiderait pour la
+caméra. On ne tranche pas sur une impression.
+
+Ce qui tranchera : lire la **matrice de vue** dans les sauvegardes des deux
+manches. Si son vecteur « haut » est incliné à la manche 2, c'est la caméra ;
+s'il est vertical, c'est l'objet. Les deux sauvegardes de chaque manche sont là,
+et `etat_flycast.py` lit n'importe quelle adresse.
+
+### Deux écarts du port, établis au passage
+
+1. Les copies vont de ±500 à **±3500** -- quinze exemplaires. `anime.txt` dit
+   `copies 5`, soit onze. Deux paires manquent.
+2. Le port ne module rien. La Dreamcast teinte et assombrit les copies
+   lointaines, cumulativement.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par

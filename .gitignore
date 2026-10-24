@@ -1,34 +1,32 @@
-# Aucune donnee de jeu ne doit etre publiee
-*.bin
-*.st[0-9]
-*.nv
-*.zip
-*.cdi
-__pycache__/
 
+# Aucune donnee de jeu ne doit etre publiee
+# Geometrie et textures extraites du jeu : jamais publiees
 # Images et archives reconstruites ou extraites (jamais publiees)
-*.BIN
-*.afs
+# Sorties de decompilateur : le depot n'en contient aucune, seuls les
+# Sorties des outils de mesure
+# mecanismes sont decrits. Les scripts Ghidra, eux, sont versionnes.
 *.AFS
-*.pvr
+*.BIN
 *.PVR
+*.afs
+*.bin
+*.cdi
+*.mtl
+*.nv
+*.obj
+*.png
+*.pvr
+*.st[0-9]
+*.zip
+__pycache__/
+captures_dc/
 dreamcast/
 eprom/
-
-# Sorties des outils de mesure
-*.png
-nuages/
-
-# Geometrie et textures extraites du jeu : jamais publiees
-*.obj
-*.mtl
-textures_dc/
-geometrie_dc/
-
-# Sorties de decompilateur : le depot n'en contient aucune, seuls les
-# mecanismes sont decrits. Les scripts Ghidra, eux, sont versionnes.
-ghidra/*.txt
 export_decor/
+fv2_banked_patche.bin
+geometrie_dc/
+ghidra/*.txt
+nuages/
 real3d/
 rom_patchee/
-fv2_banked_patche.bin
+textures_dc/
