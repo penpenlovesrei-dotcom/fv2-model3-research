@@ -3771,6 +3771,75 @@ texture, donc toute selection que nous faisons est une perte.
 
 ---
 
+## Seance du 2026-10-24 : quatre changements, trois symptomes intacts
+
+Frederic signale trois defauts sur le decor TEST injecte : texture plus floue
+que sur Dreamcast, pas de brouillard, inclinaison fausse en debut de manche
+paire. Quatre changements ont ete faits et construits. **Apres les quatre, les
+trois symptomes sont inchanges, mot pour mot.**
+
+C'est le fait saillant de la seance, et il ne se lit pas comme « les correctifs
+ont echoue » mais comme **la premisse est fausse** : quatre causes
+independantes ne manquent pas leur cible toutes les quatre.
+
+### Ce qui a ete fait, et verifie
+
+| | etat |
+|---|---|
+| Ordre de composition du cylindre | decode dans les TROIS fonctions SH-4, corrige, construit |
+| Flou | fusion de l'amont : `sharp_textures`, actif par defaut |
+| Brouillard | couleur mesuree `0x101010`, posee sur la vue injectee + intensite dans les en-tetes |
+| Ralentissement | `gpu_3d_failed` efface, amont fusionne, injection portee sur le GPU |
+
+Chacun verifie a sa facon : la rotation par le desassemblage des trois
+fonctions et du pool litteral ; le brouillard par le banc de registres du
+PowerVR2 d'une sauvegarde ; le flou par la taille VQ des textures ; le GPU par
+le journal (`SDL's gpu renderer: Vulkan`, `the 3D on the GPU: started in 1 ms`,
+`4194304 de texels` charges).
+
+### Les trois pistes a ouvrir, dans cet ordre
+
+**1. Le decor regarde n'est peut-etre pas celui qu'on croit.** La capture que
+Frederic a envoyee porte « STAGE 1 » et une arene ordinaire, pas le ring
+d'entrainement. Le journal ecrit `decor : index 0 (?)` -- le point
+d'interrogation n'a jamais ete explique. Si le decor affiche n'est pas TEST,
+**aucun** des quatre changements ne peut se voir, et les trois symptomes
+survivent exactement comme observe. A verifier AVANT tout le reste.
+
+**2. Le brouillard ne porte que sur la vue injectee.** Il est pose sur
+`a_nous`, donc sur NOTRE geometrie seulement. L'arene que Frederic voit est
+celle de la borne -- le lanceur dit « arene prise chez TOWER (0x77560) » -- et
+elle n'en recevra jamais. Si c'est elle qu'il juge, « pas de brouillard » est
+le comportement du code, pas un defaut.
+
+**3. Le meme raisonnement vaut pour la nettete et l'inclinaison.** Les trois
+jugements peuvent porter sur la geometrie de la BORNE et non sur la notre.
+
+### Ce qu'il ne faut PAS refaire
+
+- Chercher la cause du flou dans la base de LOD : mesure faite, `0x1000` est au
+  67e centile de la borne (mediane 1743, 3e quartile 6543, sur 484839 polygones
+  releves en suivant les chaines fermees sur `h[1] & 4`). Le depot amont
+  documente le flou lointain comme une difference connue et lui donne un
+  reglage. **J'ai re-derive de zero ce qui etait deja ecrit : lire le depot
+  d'abord.**
+- Chercher le brouillard a `+0xBC` dans le banc PowerVR2 : il est a **`+0xB0`**.
+  `+0xBC` et `+0xC0` sont `FOG_CLAMP_MAX/MIN` et donnent `FFFFFFFF`/`00000000`,
+  qu'on prend pour des couleurs.
+- Conclure que la rotation Dreamcast est pre-multipliee : les trois fonctions
+  (`0x8C0BAED0`, `0x8C0BAE10`, `0x8C0BB1F0`) POST-multiplient, par des `fmov`
+  en mode paire vers des registres XD.
+
+### Le prochain geste, un seul
+
+Etablir **quel decor est a l'ecran** quand Frederic juge, et **quels modeles
+portent notre geometrie**. `VF3_SCENE_LOG` et `VF3_ECHELLE` le disent deja
+sans rien ajouter ; une capture d'ecran du moment juge, comparee au journal de
+la meme image, tranche. Tant que ce point n'est pas etabli, tout correctif est
+pose a l'aveugle -- et quatre l'ont deja ete.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
