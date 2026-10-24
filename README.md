@@ -3726,6 +3726,51 @@ comparee a celle de la texture Dreamcast d'origine.
 
 ---
 
+### Le flou du cylindre : la texture Dreamcast n'a PAS de mipmaps
+
+Quatre causes possibles, trois eliminees par la mesure, la quatrieme lue dans
+la taille du fichier.
+
+**La resolution.** L'entree MDL de TEST (numero 75) porte sept textures. Celle
+du cylindre est l'indice 2, et elle fait **128 x 128** nativement. Le placeur
+de `vers_real3d.py` la pose a sa taille native -- il ne reduit rien -- en
+`(384, 0)`, declaree 128 x 128 par les codes de taille du mot 3. Aucune perte.
+
+**La profondeur de couleur.** Le placeur choisit RGBA4, quatre bits par canal,
+des qu'il juge la texture transparente. Celle-ci a **zero** texel non opaque
+sur 16384, donc elle part en RGB5. Verification faite en relisant la planche
+produite et en la comparant texel a texel a l'original decode : **ecart moyen
+de 0,61 sur 255**, c'est-a-dire l'arrondi a cinq bits et rien d'autre.
+
+**La base de LOD.** Voir plus haut : `0x1000` tombe au 67e centile de la
+distribution de la borne. Ce n'est pas une valeur aberrante.
+
+**La vraie cause.** La texture est stockee en **VQ** (`stockage 3`) et pese
+**6144 octets** :
+
+    2048 (livre de codes) + 128*128/4 (un octet par bloc 2x2) = 6144   exact
+    la meme AVEC mipmaps  = 2048 + 5461                       = 7509
+
+Le compte tombe juste sur la forme SANS mipmaps. La Dreamcast echantillonne
+donc toujours l'unique niveau 128 x 128, a toute distance -- nette, au prix du
+fourmillement. Notre conversion fabrique sept niveaux (`niveaux =
+log2(min(w,h)) - 1`) et le port en choisit un plus grossier des que la surface
+s'eloigne. D'ou « plus floue que sur Dreamcast ».
+
+**Le levier.** Supprimer la chaine de mips n'est pas une option : une planche
+qui n'a que le niveau 0 rend du vide des que la surface s'eloigne, c'est le
+bariolage deja corrige une fois, et le commentaire de `planche()` le dit. Le
+levier est donc la **base de LOD**, qu'il faut relever au-dessus de `0x1000`
+pour que le port reste sur les niveaux nets. La plage de la borne va jusqu'a
+`0xFFFFFF`, il y a de la marge.
+
+Noter que la direction est celle que j'avais devinee au depart, mais pour une
+raison fausse -- je croyais `0x1000` hors plage, il ne l'est pas. La vraie
+raison est que la Dreamcast ne fait AUCUNE selection de niveau sur cette
+texture, donc toute selection que nous faisons est une perte.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
