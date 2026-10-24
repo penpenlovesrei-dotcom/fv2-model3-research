@@ -3314,6 +3314,66 @@ et `etat_flycast.py` lit n'importe quelle adresse.
 
 ---
 
+## Il n'y a pas de vitesse de rotation : c'est une courbe à clés
+
+Frédéric : « retrouve dans le code ou les savestates la vitesse de rotation, pas
+d'estimation ». Le code répond, et la réponse est qu'une vitesse n'existe pas.
+
+### Pourquoi on ne trouvait pas d'incrément
+
+Balayage exhaustif du binaire : il n'y a que **cinq** créneaux littéraux pointant
+sur les trois angles `0x8C1C039C / A0 / A4`, et leurs lecteurs sont
+
+- `FUN_8C0291AA` (`0x8C029274`), qui les **lit** tous les trois, les passe à trois
+  fonctions de rotation (`0x8C0BAED0`, `0x8C0BAE10`, `0x8C0BAC60`) puis range
+  XMTRX en `0x8C1C03AC` via `FUN_8C0B9BC0` -- ce sont bien les trois angles
+  d'Euler du décor ;
+- `0x8C0293FC`, un **affichage de debug** de ces trois angles ;
+- `FUN_8C03D218` (`0x8C03D3AC`), un aide 2D qui y écrit des **entiers**, donc
+  réutilise la zone comme brouillon ;
+- `0x8C04AB9C`, qui **lit** `0x8C1C03A0` et y ajoute `0x4000` dans un registre --
+  et c'est une boucle de **quatre quarts de tour** (`mov #4,r3 ; cmp/ge ; bf/s`)
+  d'un autre décor, pas un incrément par image.
+
+Aucun code n'y écrit un angle par un littéral. L'angle vit ailleurs et y est
+recopié.
+
+### Où il vit vraiment
+
+Une recherche de corrélation sur les sauvegardes donne trois adresses portant la
+même valeur aux trois manches 2 : `0x8C1C03A0`, `0x8C0E454E` et `0x8C188124`.
+Les littéraux du binaire pointent sur `0x8C188118`, donc **l'angle est le champ
+`+0x0C` d'une structure en `0x8C188118`**.
+
+Trois fonctions chargent cette structure : `FUN_8C013CF4`, `FUN_8C046478` et
+`FUN_8C0465F4`.
+
+### Et `FUN_8C0465F4` est un évaluateur de courbe
+
+Elle reçoit un tableau de **huit canaux**, chacun décrit par un couple
+(table de clés, nombre de clés), et appelle `FUN_8C046752(temps, table, nombre)`
+pour chacun. Le temps commun vient de `DAT_8C046770 / DAT_8C046774`. Chaque
+résultat est mis à l'échelle par `DAT_8C04677C` puis rangé dans la structure,
+dont `+0x0C`.
+
+**Donc l'angle suit une courbe à clés, pas un incrément par image.** C'est la
+raison de fond pour laquelle mes trois points (32,22°, 54,16°, 61,26°) donnaient
+deux « vitesses » dans un rapport de trois : ce n'étaient pas des vitesses, mais
+trois abscisses quelconques sur une courbe.
+
+### Ce que ça veut dire pour le port
+
+Porter cette rotation exactement demande d'**extraire la courbe**, pas de régler
+un nombre : trouver le tableau de huit canaux que le décor d'entraînement
+utilise à la manche 2, et lire ses clés. C'est un travail de données, du même
+genre que l'extraction des décors, et il a un début net -- les trois appelants
+de `0x8C188118`.
+
+En attendant, `VF3_SPIN` reste sans défaut : le port ne tourne pas plutôt que de
+tourner faux.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
