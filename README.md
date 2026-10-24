@@ -3493,6 +3493,64 @@ commandent pas l''armure.
 
 ---
 
+﻿## Les deux bits du super KO, nommés
+
+Il restait à nommer les deux propriétés que le coup fatal doit porter pour armer
+la cinématique : `[attaquant+0x70] & 8` et `[attaquant+0xE8] & 2`.
+
+### `+0x70` : le troisième mot des propriétés du coup
+
+`FUN_000431F4` démarre un coup et recopie ses données depuis la table de
+pointeurs `0x000B4368` : `r14[0x1c] = puVar7[2]`, soit `+0x70` = **mot 2 de la
+donnée du coup**.
+
+Un comptage sur toute la table tranche ce que le bit vaut :
+
+    1199 coups lus
+     566 portent 0x00800000 au mot 0   (le bit qui arme le short replay)
+       3 portent 8 au mot 2            (la condition du super KO)
+       3 portent LES DEUX
+
+**Trois coups sur mille cent quatre-vingt-dix-neuf** : les identifiants 338, 916
+et 1179, de mot 0 `84800000` tous les trois. Ce n'est donc pas une propriété
+générique mais un **marqueur nominatif** sur trois coups du jeu entier -- ceux
+qui peuvent produire un super KO.
+
+### `+0xE8` : ce qui est arrivé au combattant cette image
+
+`FUN_000136B0`, la résolution de contact, y pose un bit par classe de contact :
+`0x1`, `0x2`, `0x200`, `0x800`... et charge `r27` du code correspondant. Ce
+n'est donc pas une propriété du coup mais un **compte rendu d'une image**.
+
+La branche du bit 2 est en `0x00013BF4`, et ce qui y mène la nomme :
+
+    00013bd8  cmpwi   r31, 0x7
+    00013be0  lwz     r3, 0x19e0(r15)
+    00013be4  rlwinm. r0, r3, 8, 0, 0     le bit 0x00800000 du coup
+    00013be8  beq     -> sortie
+    00013bec  li      r27, 0x2
+    00013bf4  ori     r2, r2, 0x2         +0xE8 |= 2
+
+C'est **le même bit `0x00800000`** que celui qui arme le short replay. Et la
+suite de la branche incrémente `[+0x6053]`, le compteur de touches -- celui-là
+même que `0x00043E84` relit comme multiplicateur de score. Le bit 2 est donc la
+classe « le coup a porté pour de bon ».
+
+### Ce que la condition du super KO dit, en clair
+
+    [attaquant+0x70] & 8      ce coup est l'un des TROIS coups speciaux
+    [attaquant+0xE8] & 2      et il a porte pour de bon, cette image
+
+plus le coup fatal lui-même (`0x00043E84`, énergie tombée à zéro). Les trois
+conditions ensemble, et le bit 1 de `+0x5DD3` est posé sur l'attaquant.
+
+### Ce qui reste ouvert
+
+Quels coups sont les 338, 916 et 1179. Les nommer demanderait la table des noms
+de coups, qui n''a pas été cherchée.
+
+---
+
 ## Portée et limites
 
 Ces notes portent sur la révision japonaise `fvipers2` telle que reconnue par
