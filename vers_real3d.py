@@ -402,6 +402,18 @@ def planche(indice_mdl):
 
 # ----------------------------------------------------------- la conversion
 
+# L'INTENSITE DE BROUILLARD, bits 11-15 du mot 6. Le rendu en fait
+# `fog_intensity = ((h[6] >> 11) & 0x1F) / 16`, donc 16 vaut 1,0 : brouillard
+# plein. Sans ces bits, AUCUN brouillard ne s'applique, meme si le viewport en
+# porte un -- et ils etaient a zero sur les 3840 en-etes de TEST.
+#
+# Plein, parce que la Dreamcast fogge tout le decor : la table de 128 entrees
+# du PowerVR2 part de 255 et descend de 6,4 par pas jusqu'a zero au 40e, et les
+# 40 entrees non nulles relevees dans la sauvegarde couvrent exactement cette
+# rampe. La couleur visee est FOG_COL_RAM = 0x00101010.
+BROUILLARD = 16
+
+
 # LA BASE DE LOD. Le mot 5 porte sur 24 bits la base dont le rendu tire le
 # niveau de mip : `niveau = -log2(base / distance^2)`, donc une base GRANDE
 # garde les niveaux nets. On la met au maximum, et ce n'est pas un reglage au
@@ -463,6 +475,7 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0xFFFFFF,
         h[4] = col
         h[3] |= 0xC0                           # lissage U et V
         h[6] = (1 << 23) | (h[6] & (1 << 16))  # opaque, et le mot reste non nul
+        h[6] |= BROUILLARD << 11
         return h
     xc, yc = place["x"] // 32, place["y"] // 32
     h[3] |= (code_taille(place["w"]) << 3) | code_taille(place["h"])
@@ -487,6 +500,7 @@ def entete(place, normale, dernier, miroir_u, miroir_v, lod=0xFFFFFF,
         h[6] |= 0x1F << 18                     # translucidite pleine
     else:
         h[6] |= 1 << 23                        # opaque
+    h[6] |= BROUILLARD << 11
     return h
 
 
